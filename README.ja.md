@@ -1,0 +1,171 @@
+<p align="center">
+  <a href="README.md">English</a> &nbsp;|&nbsp;
+  <a href="README.pt-BR.md">Português (Brasil)</a> &nbsp;|&nbsp;
+  <strong>日本語</strong>
+</p>
+
+# XivCharViewer
+
+![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)
+![Godot 4.7 .NET](https://img.shields.io/badge/Godot-4.7%20(.NET%20%2F%20Forward%2B)-478CBF?logo=godotengine&logoColor=white)
+![Lumina](https://img.shields.io/badge/Lumina-8.x%20(Read--Only)-C8A86B)
+![AI Assisted](https://img.shields.io/badge/AI%E5%8D%94%E5%8A%9B%E9%96%8B%E7%99%BA-Google%20Antigravity-58B4FF)
+![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-D97706)
+
+**C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** で開発された、*ファイナルファンタジーXIV*（**黄金のレガシー / Dawntrail 7.x** 対応）向けのデスクトップ 3D キャラクタークリエイター・プリセット読み込み・ミラプリ試着・エモート／ポーズ編集・フォトスタジオアプリです。ローカルにインストールされたゲームデータを **完全な読み取り専用（Read-Only）** で読み込みます。
+
+> **AI 開発に関する透明性について**
+>
+> 本アプリケーションはリポジトリ作成者の企画のもと、**AI（Google Antigravity / Gemini）との協働によって開発されました**。アーキテクチャ設計、C# バイナリデコーダー、Godot PBR シェーダー、UI、および検証テストの構築・改善に AI を活用しています。
+
+> **法的注意および読み取り専用モードについて**
+>
+> 本リポジトリには、株式会社スクウェア・エニックスの著作物である 3D モデル・テクスチャ・アニメーション・データ類は **一切含まれていません**。ユーザーが所有・インストールしているローカルの *FFXIV* の `.sqpack` ファイルやキャラクター保存データ（`.dat`）を読み取るのみで、ゲームフォルダへの書き込みや改変は一切行いません。ユーザーが保存したポーズ（`%AppData%\XivCharViewer\Poses`）やスクリーンショット（`ピクチャ\XivCharViewer`）はユーザーフォルダのみに保存されます。
+
+---
+
+## 主な機能
+
+### キャラクタークリエイター（Dawntrail 7.x 対応）
+- **ゲームフォルダ自動検出:** Steam 版・Windows 通常版の FFXIV インストール先を自動検出し、手動選択にも対応。
+- **全 16 部族 × 男女対応:** Dawntrail 形式モデル（`0x01000006`、4/8 ボーン・スキニング）のネイティブデコーダーと `human.pbd` による種族別プロポーション変形に対応。
+- **体格・顔のフルカスタマイズ:**
+  - **身長**、**胸囲**、**尾／耳の長さ**のリアルタイムスライダー。
+  - **6 種類の顔パーツ変形（Shape Keys）:** 輪郭、目、瞳の大きさ、眉、鼻、口。
+  - **7 種類のほくろや傷など（`atr_fv_a..g`）** をゲーム内公式アイコンで切り替え可能。
+  - **オッドアイ（左右別の瞳色）**、**唇の色**（薄い／濃い）、**フェイスペイント・装飾色**、**BC4 フェイスペイント**（30 種類、左右反転・薄い／濃いパレット対応）。
+- **公式サムネイル選択 UI:** ゲーム内アイコン（`CharaMakeType` / `CharaMakeCustomize`）を用いた顔・髪型（番号入力、*Glamourer* 互換の内部髪型 ID、*ヘアカタログ* フィルタ対応）・尾／耳のビジュアル選択。
+- **公式カラーパレット:** `chara/xls/charamake/human.cmp` から直接読み込み（肌・髪・メッシュ・瞳・装飾 192 色、唇・フェイスペイント 薄い／濃い各 96 色）。
+
+### 公式キャラクター保存データ（`.dat`）インポーター
+- `ドキュメント\My Games\FINAL FANTASY XIV - A Realm Reborn`（OneDrive 同期フォルダや日本語版 Windows パスを含む）内の `FFXIV_CHARA_*.dat` を自動検出。
+- 任意の `.dat` ファイルを手動で開くこともでき、種族・部族・性別・体格・顔パーツ・髪型・カラー・フェイスペイントをワンクリックで復元できます。
+
+### ミラプリ（装備試着）＆染色
+- **頭・胴・手・脚・足** の装備カタログを検索でき、種族・性別制限（`EquipRaceCategory`）を自動フィルタリング。
+- **公式カララント 125 色（`Stain`）** および **2 チャンネル染色（`Dye 1` / `Dye 2`）** に完全対応。
+- 従来形式（`characterlegacy.shpk`）、Dawntrail 形式（`character.shpk` の 64 バイト ColorSet・ネイティブ `Roughness` / `Metalness`）、透け素材（`characterstockings.shpk`）に対応。
+- **装備の重なり自動補正（`equipmentparameter.eqp`）:** 脚装備とブーツ、袖と手袋、髪と頭装備の貫通（クリッピング）を自動回避。
+
+### エモート・表情・ポーズエディター
+- 純 C# 実装の **Havok Tagfile v3** リーダー（`.sklb` / `.pap`）により、体ボーン（`b0001`）と種族別顔ボーン（`fXXXX`、計約 184 ボーン）を統合。
+- `hkaSplineCompressedAnimation`（`POLAR32` / `THREECOMP40` / `THREECOMP48` / 非圧縮）を完全デコードし、**250 種類以上の公式エモート** を種族別の身長リターゲティング付きで再生可能。
+- **加算式フェイシャルアニメーション:** エモートに連動する表情（TMB `cfxf_*`）を自動適用し、**29 種類の表情**（`/smile`、`/wink`、`/angry`、`/sad` など）の個別選択や自動まばたき（`cfxb_blink1`）にも対応。
+- **手動ボーンポーズ編集:** 基本ポーズや一時停止中のエモートに対してボーンごとの X/Y/Z 回転を調整し、JSON 形式で保存／読み込み可能。
+
+### PBR レンダリング・10 種のスカイボックス・*Aether & Gold* UI
+- **Godot Forward+ 専用シェーダー:**
+  - *Pre-Integrated Skin SSS* と首元の継ぎ目補正を備えた肌シェーダー。
+  - `.mtrl` の `HideBackfaces` フラグに応じた片面／両面自動切り替えとベイク済み *Vertex AO* を備えた髪シェーダー。
+  - なめらかな半透明アルファ（`blend_mix`）の眉・まつ毛シェーダー、および瞳・タトゥー専用シェーダー。
+- **継ぎ目のない 10 種類のプロシージャル背景（スカイボックス）**（床・3 点照明が自動同期＋グリッド表示切替）:
+  1. ライトスタジオ
+  2. ダークスタジオ
+  3. エーテル空間（FFXIV キャラクリ風）
+  4. 夕焼け（コスタ・デル・ソル風）
+  5. 月夜（イシュガルド風）
+  6. パステル空（エルピス風）
+  7. 漆黒（スポットライト）
+  8. ウォームスタジオ（クリーム）
+  9. クロマキー（グリーン）
+  10. クロマキー（ホワイト）
+- ***Aether & Gold* テーマ:** ダークネイビーとシャンパンゴールドを基調とした UI、ボーダーレス全画面対応、全身／顔アップのワンクリックカメラ切替。
+
+### フォトスタジオ（スクリーンショット＆インタラクティブ切り抜き）
+- **HUD なし** のクリーンな 3D 撮影を **1×** または **2× スーパーサンプリング高解像度** で実行可能（撮影ボタンまたは `F12`）。
+- **透過背景（キャラクターのみ）:** アルファチャンネルを解析する **自動トリミング（Auto-Crop）** により、キャラクター周囲の余白を自動で切り落として安全マージン付きの PNG を保存。
+- **背景あり（スカイボックス込み）:** 保存前にインタラクティブな **プレビュー＆キャンバス切り抜きモーダル** を表示:
+  - 比率プリセット: `Original`、`自由`、`16:9`、`9:16`、`4:5`、`3:4`、`1:1`。
+  - 三分割法ガイド、枠のドラッグ移動、枠外クリックで中央合わせ、4 隅ハンドルでのリサイズ対応。
+  - 最終出力解像度（ピクセル）をリアルタイム表示し、**クイック保存** または **PNG 書き出し...** を選択可能。
+
+---
+
+## 使用しているオープンソースソフトウェアと謝辞
+
+本アプリは以下のオープンソース技術（それぞれの MIT ライセンスの下で提供）を活用しています:
+
+| プロジェクト | XivCharViewer での用途 | ライセンス | リンク |
+| --- | --- | --- | --- |
+| **Godot Engine 4.7 (.NET)** | 3D Forward+ エンジン、GDShader 描画、撮影ビューポートおよび UI | MIT | https://godotengine.org |
+| **Lumina & Lumina.Excel** | `.sqpack`、Excel（`Exd`）テーブルおよびアセットの読み取り専用アクセス | MIT | https://github.com/NotAdam/Lumina |
+| **.NET 10 SDK / C#** | ランタイム、エンジン非依存のコアライブラリおよびテストスイート | MIT | https://github.com/dotnet/runtime |
+
+### FFXIV オープンソースコミュニティへの謝辞
+ゲーム本体を改変せずに読み取り専用の C# デコーダーを実装できたのは、**Penumbra**、**Glamourer**、**Anamnesis**、**Ktisis**、**TexTools / xivModdingFramework**、**FFXIVClientStructs** をはじめとする FFXIV オープンソースコミュニティによる公開仕様・ファイル形式研究（`.mdl`、`.mtrl`、`.tex`、`human.cmp`、`human.pbd`、`equipmentparameter.eqp`、`.pap`/Havok、`FFXIV_CHARA_*.dat`）の知見のおかげです。
+
+---
+
+## プロジェクト構成
+
+```text
+XivCharViewer/
+├── .github/workflows/release.yml    # GitHub Actions による Windows x64 自動リリース
+├── scripts/build-release.ps1        # ローカルでの Windows x64 配布用 ZIP 作成スクリプト
+├── src/
+│   ├── XivViewer.Core/              # Godot 非依存の純 C# コアライブラリ
+│   │   ├── Decoders/                # Dawntrail MDL / MTRL / TEX / SKLB / Havok Tagfile・Spline
+│   │   ├── Models/                  # キャラクター・装備・メッシュ・スケルトンモデル
+│   │   └── Services/                # Lumina GameData / カタログ / パレット / .dat プリセット / PBD / EQP
+│   └── XivViewer.Godot/             # Godot 4.7 (.NET / Forward+) デスクトップアプリ
+│       ├── Assets/                  # アプリアイコン（icon.png / icon.ico）
+│       ├── Scenes/                  # メインシーン（Main.tscn）
+│       ├── Scripts/Rendering/       # 3D 構築・メッシュ・テクスチャ・カメラ・ポーズ制御
+│       ├── Scripts/UI/              # Aether & Gold テーマ・パネル・切り抜きモーダル
+│       └── Shaders/                 # PBR シェーダー（肌・片面/両面髪・眉・瞳・装備・背景）
+└── tests/
+    └── XivViewer.Core.Tests/        # ローカルゲームデータに対する 32 項目の検証テスト
+```
+
+---
+
+## ダウンロード（ビルド不要 — Windows x64）
+
+コンパイルや Godot / .NET SDK のインストールは不要です。**[GitHub Releases](https://github.com/otaconlink/XivCharViewer/releases)** から最新の `.zip` をダウンロードしてください:
+
+1. `XivCharViewer-vX.Y.Z-win-x64.zip` をダウンロードして任意のフォルダに展開します。
+2. `XivCharViewer.exe` を実行します。
+3. 初回起動時に Windows SmartScreen の警告が表示される場合があります（商用コード署名がないため）。*「詳細情報」→「実行」* で起動できます。公式リリースは本リポジトリのソースコードから **GitHub Actions** によって自動ビルドされており、`SHA256SUMS.txt` が同梱されています。
+
+---
+
+## ソースからのビルド方法
+
+### 必要環境
+- **.NET 10 SDK**
+- **Godot Engine 4.7.2+ (.NET / C#)**
+- ローカルにインストールされた **ファイナルファンタジーXIV**
+
+### ビルド・テスト・パッケージ作成
+
+```powershell
+# 1. NuGet パッケージ復元とビルド
+dotnet restore XivCharViewer.sln
+dotnet build XivCharViewer.sln
+
+# 2. （任意）コア検証テストの実行
+dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
+
+# 3. （任意）Windows x64 配布用 ZIP をローカルで生成
+.\scripts\build-release.ps1 -Version "0.5.0"
+```
+
+エディターから起動する場合は、**Godot 4.7 (.NET)** で `src/XivViewer.Godot/project.godot` を開いて **F5** を押してください。
+
+### 操作・ショートカット
+- **左ドラッグ:** カメラ回転（オービット）
+- **右ドラッグ／中ドラッグ:** カメラ平行移動（パン）
+- **マウスホイール:** ズーム
+- **`F12`:** クイック撮影
+- **`Esc`:** ポップアップ／切り抜きモーダルを閉じる
+
+---
+
+## ライセンス（非商用）
+
+本プロジェクトは **[PolyForm Noncommercial License 1.0.0](LICENSE)**（`PolyForm-Noncommercial-1.0.0`）の下で公開されています。
+
+- **許可されること:** 個人利用、学習・研究、改変、および非商用目的での無償再配布。
+- **禁止されること:** 商用利用、本ソフトウェアや派生物の販売、商用製品・サービスでの利用。
+
+> Required Notice: Copyright (c) 2026 otaconlink (https://github.com/otaconlink/XivCharViewer)

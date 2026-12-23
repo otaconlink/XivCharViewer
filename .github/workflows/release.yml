@@ -118,13 +118,14 @@ jobs:
           body: |
             ## XivCharViewer ${{ steps.meta.outputs.tag }} (Windows x64)
 
-            Versão pronta para executar — **não precisa instalar Godot nem .NET SDK**.
+            Ready-to-run standalone build — **no Godot or .NET SDK installation required**.
+            *(Versão pronta para executar — não precisa instalar Godot nem .NET SDK.)*
 
-            ### Como usar
-            1. Baixe `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` e extraia em qualquer pasta.
-            2. Execute `XivCharViewer.exe`.
-            3. O aplicativo detecta automaticamente sua instalação local de **Final Fantasy XIV** (ou clique em **Pasta do Jogo** para selecionar manualmente).
+            ### Quick Start / Como usar
+            1. Download `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` and extract it to any folder.
+            2. Run `XivCharViewer.exe`.
+            3. The app auto-detects your local **Final Fantasy XIV** installation (or click **Pasta do Jogo** to pick it manually).
 
-            > **Aviso do Windows SmartScreen:** Como este executável é open source e não possui certificado comercial de assinatura digital, o Windows pode exibir *"O Windows protegeu o computador"* na primeira execução. Clique em **Mais informações → Executar assim mesmo**. Você pode conferir a integridade do download com `SHA256SUMS.txt` (compilado automaticamente via GitHub Actions a partir do código-fonte).
+            > **Windows SmartScreen Notice:** Because this free non-commercial executable does not carry a paid commercial code-signing certificate, Windows may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway**. Official releases are built automatically via GitHub Actions directly from source and include `SHA256SUMS.txt`.
 
-            > **Somente leitura (Read-Only):** Este pacote não contém nenhum asset da Square Enix e nunca modifica arquivos da pasta do FFXIV.
+            > **Read-Only & Non-Commercial:** Contains zero Square Enix assets and never modifies your FFXIV folder. Licensed under **PolyForm Noncommercial License 1.0.0** (free for personal/non-commercial use; commercial use/resale prohibited).

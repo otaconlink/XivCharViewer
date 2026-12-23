@@ -120,9 +120,13 @@ if (-not $dataDir -or -not (Test-Path (Join-Path $dataDir.FullName "XivViewer.Go
 }
 Write-Host "[OK] Verified .NET assemblies in $($dataDir.Name)" -ForegroundColor Green
 
-# Copy README & LICENSE and package with .NET ZipFile (much faster than Compress-Archive on large DLL sets)
-Copy-Item (Join-Path $RepoRoot "README.md") (Join-Path $WinOutDir "README.md") -Force
-Copy-Item (Join-Path $RepoRoot "LICENSE") (Join-Path $WinOutDir "LICENSE") -Force
+# Copy READMEs & LICENSE and package with .NET ZipFile (much faster than Compress-Archive on large DLL sets)
+foreach ($doc in @("README.md", "README.pt-BR.md", "README.ja.md", "LICENSE")) {
+    $srcDoc = Join-Path $RepoRoot $doc
+    if (Test-Path $srcDoc) {
+        Copy-Item $srcDoc (Join-Path $WinOutDir $doc) -Force
+    }
+}
 
 Write-Host "[STEP 4/4] Packaging $ZipName..." -ForegroundColor Cyan
 if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
