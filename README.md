@@ -1,0 +1,159 @@
+# XivCharViewer
+
+![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)
+![Godot 4.7 .NET](https://img.shields.io/badge/Godot-4.7%20(.NET%20%2F%20Forward%2B)-478CBF?logo=godotengine&logoColor=white)
+![Lumina](https://img.shields.io/badge/Lumina-8.x%20(Read--Only)-C8A86B)
+![AI Assisted](https://img.shields.io/badge/Desenvolvido%20com-IA%20(Google%20Antigravity)-58B4FF)
+
+Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** para criação, importação de presets, glamour, poses, emotes e estúdio de fotos 3D de personagens de *Final Fantasy XIV* (compatível com **Dawntrail 7.x**), lendo diretamente os arquivos locais do jogo em modo **estritamente somente leitura (read-only)**.
+
+> **Transparência — Projeto Desenvolvido com Assistência de IA**
+>
+> Este aplicativo foi idealizado pelo autor do repositório e **desenvolvido de forma colaborativa com o auxílio de Inteligência Artificial (Google Antigravity / Gemini)**. Arquitetura, decodificadores binários em C#, shaders PBR em Godot, interface gráfica e suíte de testes foram construídos e refinados iterativamente com assistência de IA.
+
+> **Aviso Legal e Modo Somente Leitura**
+>
+> Este repositório **não contém nem distribui** nenhum asset, modelo 3D, textura, animação ou dado proprietário da Square Enix. O aplicativo apenas lê os arquivos `.sqpack` e presets `.dat` da instalação local de *Final Fantasy XIV* que o próprio usuário já possui no PC, sem escrever ou modificar nada na pasta do jogo. Arquivos gerados pelo usuário ficam exclusivamente em pastas locais do usuário (`%AppData%\XivCharViewer\Poses` para poses e `Imagens\XivCharViewer` para fotos salvas rapidamente).
+
+---
+
+## Funcionalidades
+
+### Criador de Personagens (Dawntrail 7.x)
+- **Autodetecção da instalação:** encontra automaticamente a pasta local do FFXIV (Steam ou Standalone) e permite seleção manual.
+- **Todas as 16 tribos/clãs × 2 gêneros:** decodificador nativo de modelos Dawntrail (`0x01000006`, skinning de 4 e 8 ossos) com deformação racial proporcional via `human.pbd`.
+- **Customização completa de corpo e rosto:**
+  - Sliders ao vivo de **Altura**, **Busto** e **Tamanho de Cauda / Orelhas**.
+  - **6 Shape Keys faciais:** Mandíbula, Forma dos Olhos, Tamanho da Íris, Sobrancelhas, Nariz e Boca.
+  - **7 Características Faciais** (`atr_fv_a..g` — cicatrizes, marcas, tatuagens) com ícones oficiais do jogo.
+  - **Heterocromia (Odd Eyes)**, **Cor dos Lábios** (Claro/Escuro), **Cor de Tatuagens/Marcas** e **Pintura Facial BC4** (30 opções, com opção *Espelhar* e paletas Clara/Escura).
+- **Seletores visuais oficiais:** grades com miniaturas decodificadas do jogo (`CharaMakeType` / `CharaMakeCustomize`) para Rosto, Cabelo (com busca por número, ID interno compatível com *Glamourer* e filtro *Modern Aesthetics*) e Cauda/Orelhas.
+- **Paletas oficiais:** cores lidas diretamente de `chara/xls/charamake/human.cmp` (192 cores para Pele, Cabelo, Mechas, Olhos e Tatuagens; 96 cores Claro/Escuro para Lábios e Pintura Facial).
+
+### Importador de Presets Oficiais do FFXIV (`.dat`)
+- Detecta automaticamente os presets salvos pelo criador de personagens do jogo (`FFXIV_CHARA_*.dat`) em `Documentos\My Games\FINAL FANTASY XIV - A Realm Reborn` (incluindo pastas sincronizadas no OneDrive e nomes localizados no Windows).
+- Permite também abrir qualquer arquivo `.dat` manualmente, importando raça, clã, gênero, proporções, traços faciais, cabelo, cores, características faciais, lábios e pintura facial em um clique.
+
+### Glamour, Equipamentos e Tinturas
+- Catálogo pesquisável com milhares de peças equipáveis (**Cabeça, Tronco, Mãos, Pernas e Pés**) e filtro automático de restrições por raça e gênero (`EquipRaceCategory`).
+- **125 tinturas oficiais (`Stain`)** com suporte completo a **2 canais de tintura** (`Dye 1` e `Dye 2`).
+- Suporte aos formatos de material clássico (`characterlegacy.shpk`), Dawntrail (`character.shpk` com ColorSet de 64 bytes, `Roughness` e `Metalness` nativos) e tecidos translúcidos (`characterstockings.shpk`).
+- **Recorte automático de sobreposição (`equipmentparameter.eqp`):** evita clipping entre calças e botas, mangas e luvas, e cabelos com chapéus.
+
+### Emotes, Expressões Faciais e Editor de Poses
+- Leitor puro em C# de arquivos **Havok Tagfile v3** (`.sklb` e `.pap`) com fusão do esqueleto corporal (`b0001`) + esqueleto facial racial (`fXXXX`, ~184 ossos).
+- Decodificador completo de `hkaSplineCompressedAnimation` (`POLAR32`, `THREECOMP40`, `THREECOMP48`, sem compressão) para **mais de 250 emotes oficiais**, com retargeting de altura entre raças.
+- **Animações faciais aditivas:** sincronização automática das expressões ligadas aos emotes (via TMB `cfxf_*`), seletor com **29 expressões faciais** (`/smile`, `/wink`, `/angry`, `/sad`, etc.) e piscar automático dos olhos (`cfxb_blink1`).
+- **Editor manual de poses:** ajuste de rotação por osso (X/Y/Z) sobre a pose base ou emotes pausados, com salvar e carregar poses em JSON.
+
+### Renderização PBR, 10 Skyboxes e Interface *Aether & Gold*
+- **Shaders dedicados em Godot Forward+:**
+  - Pele com *Pre-Integrated Skin SSS* e equalização de tonalidade na emenda do pescoço.
+  - Cabelo com respeito à flag `HideBackfaces` do `.mtrl` (roteamento automático entre shaders 1-sided e 2-sided) e *Vertex AO* interno.
+  - Sobrancelhas e cílios com alfa suave (`blend_mix`), além de shaders próprios para olhos e tatuagens faciais.
+- **10 cenários / skyboxes procedurais sem emendas**, com chão e iluminação 3-pontos sincronizados + opção de exibir/ocultar grade:
+  1. Estúdio Claro
+  2. Estúdio Escuro
+  3. Etéreo (inspirado no Criador do FFXIV)
+  4. Pôr do Sol (Costa del Sol)
+  5. Luar (Ishgard)
+  6. Céu Pastel (Elpis)
+  7. Preto Infinito (Spotlight)
+  8. Estúdio Quente (Creme)
+  9. Chroma Key (Verde)
+  10. Chroma Key (Branco)
+- **Interface *Aether & Gold*:** tema inspirado no visual moderno de *Final Fantasy*, com suporte a modo janela maximizada / tela cheia em janela e câmera orbital com enquadramento rápido (**Corpo** / **Rosto**).
+
+### Estúdio de Captura de Fotos (Screenshot & Recorte)
+- Captura limpa da cena 3D **sem HUD**, com opção de resolução nativa (**1×**) ou **2× (supersampling)** para máxima nitidez, acessível pelo botão de foto ou pela tecla `F12`.
+- **Somente personagem (fundo transparente):** aplica **Auto-Crop automático** no canal alfa, removendo todo o espaço transparente vazio ao redor da personagem e preservando apenas uma margem segura antes de salvar o PNG.
+- **Com fundo / Skybox:** abre o modal interativo **Prévia & Recorte do Canvas** antes da exportação, com:
+  - Proporções prontas: `Original`, `Livre`, `16:9`, `9:16`, `4:5`, `3:4` e `1:1`.
+  - Grade de regra dos terços, arraste do quadro, clique fora para centralizar e 4 cantos redimensionáveis.
+  - Prévia da resolução final em pixels em tempo real, com **Salvar Rápido** ou **Exportar PNG...**.
+
+---
+
+## Soluções Open Source Utilizadas
+
+Este projeto apoia-se em tecnologias e bibliotecas de código aberto:
+
+| Projeto | Uso no XivCharViewer | Licença | Link |
+| --- | --- | --- | --- |
+| **Godot Engine 4.7 (.NET)** | Motor 3D (Forward+), shaders GLSL/GDShader, viewport de captura e UI | MIT | https://godotengine.org |
+| **Lumina & Lumina.Excel** | Leitura somente-leitura de arquivos `.sqpack`, tabelas Excel (`Exd`) e assets do FFXIV | MIT | https://github.com/NotAdam/Lumina |
+| **.NET 10 SDK / C#** | Runtime, biblioteca core desacoplada da engine e suíte de testes | MIT | https://github.com/dotnet/runtime |
+
+### Agradecimentos à Comunidade Open Source de FFXIV
+A implementação dos decodificadores próprios em C# (sem depender de modificações no jogo) também foi viabilizada pelo conhecimento técnico documentado publicamente pela comunidade open source de ferramentas de FFXIV, em especial projetos como **Penumbra**, **Glamourer**, **Anamnesis**, **Ktisis**, **TexTools / xivModdingFramework** e **FFXIVClientStructs** — cujas pesquisas abertas sobre os formatos `.mdl`, `.mtrl`, `.tex`, `human.cmp`, `human.pbd`, `equipmentparameter.eqp`, `.pap`/Havok e presets `FFXIV_CHARA_*.dat` serviram de referência técnica.
+
+---
+
+## Arquitetura do Projeto
+
+```text
+XivCharViewer/
+├── src/
+│   ├── XivViewer.Core/              # Biblioteca C# pura (independente do Godot)
+│   │   ├── Decoders/                # MDL Dawntrail, MTRL, TEX, SKLB, Havok Tagfile/Spline
+│   │   ├── Models/                  # Estruturas de personagem, equipamentos, malhas e esqueleto
+│   │   └── Services/                # Lumina GameData, Catálogos, Paletas, Presets .dat, PBD, EQP
+│   └── XivViewer.Godot/             # Aplicação desktop Godot 4.7 (.NET / Forward+)
+│       ├── Scenes/                  # Cena principal (Main.tscn)
+│       ├── Scripts/Rendering/       # Montagem 3D, malhas, texturas, câmera orbital e pose/animação
+│       ├── Scripts/UI/              # Tema Aether & Gold, painéis, seletores e modal de recorte
+│       └── Shaders/                 # Shaders PBR (pele, cabelo 1/2-sided, sobrancelhas, olhos, gear, skybox)
+└── tests/
+    └── XivViewer.Core.Tests/        # Suíte de validação (32 testes sobre dados reais do jogo)
+```
+
+---
+
+## Download (Versão Pronta — Windows x64)
+
+Se você não quer compilar o projeto, basta baixar o `.zip` mais recente na aba **[Releases](https://github.com/otaconlink/XivCharViewer/releases)**:
+
+1. Baixe `XivCharViewer-vX.Y.Z-win-x64.zip` e extraia em qualquer pasta.
+2. Execute `XivCharViewer.exe` (não precisa instalar Godot nem .NET SDK).
+3. Na primeira abertura, o Windows SmartScreen pode exibir o aviso padrão de app sem assinatura comercial (*Mais informações → Executar assim mesmo*). Os releases oficiais são compilados automaticamente via **GitHub Actions** a partir deste código-fonte e acompanham `SHA256SUMS.txt`.
+
+---
+
+## Requisitos (para compilar do código-fonte)
+
+- **.NET 10 SDK**
+- **Godot Engine 4.7.2+ (.NET / C#)**
+- Instalação local de **Final Fantasy XIV** no PC
+
+---
+
+## Como Compilar, Rodar, Testar e Gerar Release Local
+
+```powershell
+# 1. Restaurar pacotes NuGet e compilar a solução
+dotnet restore XivCharViewer.sln
+dotnet build XivCharViewer.sln
+
+# 2. (Opcional) Rodar a suíte de validação do Core
+dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
+
+# 3. (Opcional) Gerar o pacote .zip pronto para Windows x64 localmente
+.\scripts\build-release.ps1 -Version "0.5.0"
+```
+
+Para executar a aplicação pelo editor:
+- Abra `src/XivViewer.Godot/project.godot` no **Godot 4.7 (.NET)** e pressione **F5**; ou
+- Execute diretamente via linha de comando apontando o executável do Godot `.NET` para `--path "src/XivViewer.Godot"`.
+
+### Atalhos Úteis
+- **Botão esquerdo + arrastar:** orbitar câmera ao redor da personagem
+- **Botão direito ou do meio + arrastar:** mover enquadramento (pan)
+- **Roda do mouse:** zoom
+- **`F12`:** captura rápida de foto (respeitando as opções do menu de captura)
+- **`Esc`:** fechar popups / modal de recorte de foto
+
+---
+
+## Licença
+
+Distribuído sob a licença **MIT**. Veja [LICENSE](LICENSE) para mais detalhes.

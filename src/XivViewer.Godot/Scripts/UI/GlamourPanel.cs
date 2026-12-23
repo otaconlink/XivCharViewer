@@ -1,0 +1,619 @@
+using Godot;
+using XivViewer.Core.Models;
+using XivViewer.Core.Services;
+using XivViewer.Godot.Rendering;
+
+namespace XivViewer.Godot.UI;
+
+/// <summary>
+/// MVP 2 Glamour / Equipment panel:
+/// - 5 Equipment Slots (Head, Body, Hands, Legs, Feet) with live search & official FFXIV item icons.
+/// - 2-Channel Dye selection backed by all 126 official FFXIV Stains.
+/// </summary>
+public sealed partial class GlamourPanel : VBoxContainer
+{
+    public event Action? GlamourChanged;
+
+    private EquipmentCatalog? _equipment;
+    private CharacterCatalog? _icons;
+    private CharacterState _state = new();
+
+    private readonly Dictionary<EquipmentSlot, SlotRowWidgets> _slotWidgets = new();
+    private Label _summaryLabel = null!;
+
+    // Inline Item Search Drawer
+    private PanelContainer _itemPickerPanel = null!;
+    private Label _itemPickerTitle = null!;
+    private LineEdit _itemSearchEdit = null!;
+    private CheckBox _onlyCompatibleCheck = null!;
+    private VBoxContainer _itemResultsBox = null!;
+    private EquipmentSlot _activePickerSlot = EquipmentSlot.Body;
+
+    // Inline Dye Picker Drawer
+    private PanelContainer _dyePickerPanel = null!;
+    private Label _dyePickerTitle = null!;
+    private LineEdit _dyeSearchEdit = null!;
+    private GridContainer _dyeGrid = null!;
+    private EquipmentSlot _activeDyeSlot = EquipmentSlot.Body;
+    private int _activeDyeChannel = 1; // 1 or 2
+
+    private static readonly Dictionary<uint, ImageTexture?> _itemIconCache = new();
+
+    private sealed class SlotRowWidgets
+    {
+        public required TextureRect Icon { get; init; }
+        public required Label ItemName { get; init; }
+        public required Button ClearBtn { get; init; }
+        public required Button Dye1Btn { get; init; }
+        public required Panel Dye1Swatch { get; init; }
+        public required Button Dye2Btn { get; init; }
+        public required Panel Dye2Swatch { get; init; }
+    }
+
+    public GlamourPanel()
+    {
+        AddThemeConstantOverride("separation", 10);
+        BuildUI();
+    }
+
+    public void Initialize(EquipmentCatalog equipment, CharacterCatalog iconCatalog, CharacterState state)
+    {
+        _equipment = equipment;
+        _icons = iconCatalog;
+        _state = state;
+
+        _equipment.EnsureLoaded();
+        UpdateSummaryLabel();
+        RefreshAllSlotCards();
+    }
+
+    /// <summary>
+    /// Called when the character's Race or Gender changes: automatically unequips any item
+    /// locked to another race/gender in FFXIV and refreshes the compatible item list.
+    /// </summary>
+    public List<string> OnCharacterRaceOrGenderChanged()
+    {
+        var removed = new List<string>();
+        foreach (var (slot, eq) in _state.Equipment)
+        {
+            if (eq.Item is not null && !eq.Item.CanBeEquippedBy(_state.Clan, _state.Gender))
+            {
+                removed.Add(eq.Item.Name);
+                eq.Item = null;
+                eq.Dye1Id = 0;
+                eq.Dye2Id = 0;
+            }
+        }
+
+        UpdateSummaryLabel();
+        RefreshAllSlotCards();
+        if (_itemPickerPanel.Visible)
+            RefreshItemSearchResults();
+
+        return removed;
+    }
+
+    private void UpdateSummaryLabel()
+    {
+        if (_equipment is null) return;
+        int compatItems = Enum.GetValues<EquipmentSlot>().Sum(s => _equipment.GetCompatibleItemCount(s, _state.Clan, _state.Gender));
+        int totalDyes = Math.Max(0, _equipment.GetAllDyes().Count - 1);
+        _summaryLabel.Text = $"{compatItems:N0} itens compatíveis • {totalDyes} tinturas oficiais";
+    }
+
+    private void BuildUI()
+    {
+        _summaryLabel = new Label
+        {
+            Text = "Carregando catálogo de equipamentos...",
+            Modulate = new Color(0.65f, 0.85f, 0.72f)
+        };
+        _summaryLabel.AddThemeFontSizeOverride("font_size", 11);
+        AddChild(_summaryLabel);
+
+        var resetAllBtn = new Button { Text = "Limpar Tudo (Roupa Base)" };
+        resetAllBtn.Pressed += () =>
+        {
+            foreach (var eq in _state.Equipment.Values)
+            {
+                eq.Item = null;
+                eq.Dye1Id = 0;
+                eq.Dye2Id = 0;
+            }
+            _itemPickerPanel.Visible = false;
+            _dyePickerPanel.Visible = false;
+            RefreshAllSlotCards();
+            GlamourChanged?.Invoke();
+        };
+        AddChild(resetAllBtn);
+
+        AddChild(new HSeparator());
+
+        // 5 Slot Cards
+        foreach (EquipmentSlot slot in Enum.GetValues<EquipmentSlot>())
+        {
+            AddChild(BuildSlotCard(slot));
+        }
+
+        // === ITEM SEARCH DRAWER ===
+        _itemPickerPanel = CreateDrawerPanel();
+        _itemPickerPanel.Visible = false;
+        AddChild(_itemPickerPanel);
+
+        var pickerVBox = new VBoxContainer();
+        pickerVBox.AddThemeConstantOverride("separation", 6);
+        _itemPickerPanel.AddChild(pickerVBox);
+
+        var pickerHeader = new HBoxContainer();
+        _itemPickerTitle = new Label
+        {
+            Text = "Buscar Equipamento",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Modulate = new Color(0.95f, 0.84f, 0.52f)
+        };
+        _itemPickerTitle.AddThemeFontSizeOverride("font_size", 13);
+        var closeItemBtn = new Button { Text = "✕", CustomMinimumSize = new Vector2(28, 0) };
+        closeItemBtn.Pressed += () => _itemPickerPanel.Visible = false;
+        pickerHeader.AddChild(_itemPickerTitle);
+        pickerHeader.AddChild(closeItemBtn);
+        pickerVBox.AddChild(pickerHeader);
+
+        _itemSearchEdit = new LineEdit
+        {
+            PlaceholderText = "Digite o nome do item (ex: Dalmascan, 2B, Hempen)...",
+            ClearButtonEnabled = true
+        };
+        _itemSearchEdit.TextChanged += _ => RefreshItemSearchResults();
+        pickerVBox.AddChild(_itemSearchEdit);
+
+        _onlyCompatibleCheck = new CheckBox
+        {
+            Text = "Mostrar apenas itens compatíveis com Raça/Gênero",
+            ButtonPressed = true
+        };
+        _onlyCompatibleCheck.AddThemeFontSizeOverride("font_size", 11);
+        _onlyCompatibleCheck.Toggled += _ => RefreshItemSearchResults();
+        pickerVBox.AddChild(_onlyCompatibleCheck);
+
+        var itemScroll = new ScrollContainer
+        {
+            CustomMinimumSize = new Vector2(0, 260),
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+        };
+        pickerVBox.AddChild(itemScroll);
+
+        _itemResultsBox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _itemResultsBox.AddThemeConstantOverride("separation", 4);
+        itemScroll.AddChild(_itemResultsBox);
+
+        // === DYE PICKER DRAWER ===
+        _dyePickerPanel = CreateDrawerPanel();
+        _dyePickerPanel.Visible = false;
+        AddChild(_dyePickerPanel);
+
+        var dyeVBox = new VBoxContainer();
+        dyeVBox.AddThemeConstantOverride("separation", 6);
+        _dyePickerPanel.AddChild(dyeVBox);
+
+        var dyeHeader = new HBoxContainer();
+        _dyePickerTitle = new Label
+        {
+            Text = "Escolher Tintura",
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Modulate = new Color(0.95f, 0.84f, 0.52f)
+        };
+        _dyePickerTitle.AddThemeFontSizeOverride("font_size", 13);
+        var closeDyeBtn = new Button { Text = "✕", CustomMinimumSize = new Vector2(28, 0) };
+        closeDyeBtn.Pressed += () => _dyePickerPanel.Visible = false;
+        dyeHeader.AddChild(_dyePickerTitle);
+        dyeHeader.AddChild(closeDyeBtn);
+        dyeVBox.AddChild(dyeHeader);
+
+        _dyeSearchEdit = new LineEdit
+        {
+            PlaceholderText = "Buscar tintura (ex: Jet Black, Pure White, Red)...",
+            ClearButtonEnabled = true
+        };
+        _dyeSearchEdit.TextChanged += _ => RefreshDyeGrid();
+        dyeVBox.AddChild(_dyeSearchEdit);
+
+        var dyeScroll = new ScrollContainer
+        {
+            CustomMinimumSize = new Vector2(0, 220),
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+        };
+        dyeVBox.AddChild(dyeScroll);
+
+        _dyeGrid = new GridContainer
+        {
+            Columns = 2,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _dyeGrid.AddThemeConstantOverride("h_separation", 4);
+        _dyeGrid.AddThemeConstantOverride("v_separation", 4);
+        dyeScroll.AddChild(_dyeGrid);
+    }
+
+    private Control BuildSlotCard(EquipmentSlot slot)
+    {
+        var card = new PanelContainer();
+        card.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.14f, 0.15f, 0.19f),
+            BorderColor = new Color(0.24f, 0.27f, 0.34f),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 5,
+            CornerRadiusTopRight = 5,
+            CornerRadiusBottomLeft = 5,
+            CornerRadiusBottomRight = 5,
+            ContentMarginLeft = 8,
+            ContentMarginRight = 8,
+            ContentMarginTop = 7,
+            ContentMarginBottom = 7
+        });
+
+        var outer = new VBoxContainer();
+        outer.AddThemeConstantOverride("separation", 6);
+        card.AddChild(outer);
+
+        // Top Row: [Icon] [Slot + Item Name] [Escolher] [X]
+        var topRow = new HBoxContainer();
+        topRow.AddThemeConstantOverride("separation", 8);
+        outer.AddChild(topRow);
+
+        var iconFrame = new PanelContainer { CustomMinimumSize = new Vector2(40, 40) };
+        iconFrame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.08f, 0.09f, 0.12f),
+            CornerRadiusTopLeft = 4,
+            CornerRadiusTopRight = 4,
+            CornerRadiusBottomLeft = 4,
+            CornerRadiusBottomRight = 4,
+            ContentMarginLeft = 2,
+            ContentMarginRight = 2,
+            ContentMarginTop = 2,
+            ContentMarginBottom = 2
+        });
+        topRow.AddChild(iconFrame);
+
+        var iconRect = new TextureRect
+        {
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            CustomMinimumSize = new Vector2(36, 36)
+        };
+        iconFrame.AddChild(iconRect);
+
+        var textCol = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        textCol.AddThemeConstantOverride("separation", 1);
+        var slotLabel = new Label
+        {
+            Text = slot.ToDisplayNamePt(),
+            Modulate = new Color(0.68f, 0.74f, 0.85f)
+        };
+        slotLabel.AddThemeFontSizeOverride("font_size", 11);
+        var itemNameLabel = new Label
+        {
+            Text = "Vazio (Roupa base)",
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            ClipText = true
+        };
+        itemNameLabel.AddThemeFontSizeOverride("font_size", 12);
+        textCol.AddChild(slotLabel);
+        textCol.AddChild(itemNameLabel);
+        topRow.AddChild(textCol);
+
+        var pickBtn = new Button { Text = "Trocar", CustomMinimumSize = new Vector2(62, 0) };
+        pickBtn.Pressed += () => OpenItemPicker(slot);
+        topRow.AddChild(pickBtn);
+
+        var clearBtn = new Button { Text = "✕", CustomMinimumSize = new Vector2(28, 0), TooltipText = "Remover item" };
+        clearBtn.Pressed += () =>
+        {
+            _state.Equipment[slot].Item = null;
+            _state.Equipment[slot].Dye1Id = 0;
+            _state.Equipment[slot].Dye2Id = 0;
+            RefreshSlotCard(slot);
+            GlamourChanged?.Invoke();
+        };
+        topRow.AddChild(clearBtn);
+
+        // Bottom Row: [Swatch1][Dye 1] [Swatch2][Dye 2]
+        var dyeRow = new HBoxContainer();
+        dyeRow.AddThemeConstantOverride("separation", 6);
+        outer.AddChild(dyeRow);
+
+        var (d1Swatch, d1Btn) = MakeDyeButton("Tintura 1", () => OpenDyePicker(slot, channel: 1));
+        var (d2Swatch, d2Btn) = MakeDyeButton("Tintura 2", () => OpenDyePicker(slot, channel: 2));
+        dyeRow.AddChild(d1Swatch);
+        dyeRow.AddChild(d1Btn);
+        dyeRow.AddChild(d2Swatch);
+        dyeRow.AddChild(d2Btn);
+
+        _slotWidgets[slot] = new SlotRowWidgets
+        {
+            Icon = iconRect,
+            ItemName = itemNameLabel,
+            ClearBtn = clearBtn,
+            Dye1Btn = d1Btn,
+            Dye1Swatch = d1Swatch,
+            Dye2Btn = d2Btn,
+            Dye2Swatch = d2Swatch
+        };
+
+        return card;
+    }
+
+    private static (Panel Swatch, Button Btn) MakeDyeButton(string label, Action onClick)
+    {
+        var swatch = new Panel { CustomMinimumSize = new Vector2(20, 22) };
+        var btn = new Button
+        {
+            Text = label,
+            Alignment = HorizontalAlignment.Left,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        btn.AddThemeFontSizeOverride("font_size", 11);
+        btn.Pressed += onClick;
+        return (swatch, btn);
+    }
+
+    private void OpenItemPicker(EquipmentSlot slot)
+    {
+        _activePickerSlot = slot;
+        _dyePickerPanel.Visible = false;
+        _itemPickerPanel.Visible = true;
+        _itemPickerTitle.Text = $"Escolher {slot.ToDisplayNamePt()}";
+        RefreshItemSearchResults();
+        _itemSearchEdit.GrabFocus();
+    }
+
+    private void RefreshItemSearchResults()
+    {
+        if (_equipment is null) return;
+
+        foreach (Node child in _itemResultsBox.GetChildren())
+            child.QueueFree();
+
+        var results = _equipment.SearchItems(
+            _activePickerSlot,
+            _itemSearchEdit.Text,
+            maxResults: 50,
+            filterClan: _state.Clan,
+            filterGender: _state.Gender,
+            onlyCompatible: _onlyCompatibleCheck.ButtonPressed);
+        if (results.Count == 0)
+        {
+            _itemResultsBox.AddChild(new Label
+            {
+                Text = "Nenhum item compatível encontrado.",
+                Modulate = new Color(0.7f, 0.72f, 0.78f)
+            });
+            return;
+        }
+
+        foreach (var item in results)
+        {
+            var captured = item;
+            bool compatible = captured.CanBeEquippedBy(_state.Clan, _state.Gender);
+            string dyeTag = captured.DyeCount >= 2 ? " [2c]" : captured.DyeCount == 1 ? " [1c]" : "";
+            string restrTag = !string.IsNullOrEmpty(captured.RestrictionLabel) ? $" [{captured.RestrictionLabel}]" : "";
+            string prefix = compatible ? "" : "🔒 ";
+
+            var btn = new Button
+            {
+                Alignment = HorizontalAlignment.Left,
+                CustomMinimumSize = new Vector2(0, 38),
+                ClipText = true,
+                TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+                ExpandIcon = true,
+                Disabled = !compatible,
+                Text = $"{prefix}{captured.Name}{restrTag}{dyeTag}",
+                TooltipText = compatible
+                    ? $"{captured.Name} (Lv.{captured.EquipLevel} • Modelo e{captured.ModelId:D4} v{captured.VariantId}){(string.IsNullOrEmpty(captured.RestrictionLabel) ? "" : $" • Restrição: {captured.RestrictionLabel}")}"
+                    : $"Bloqueado para esta raça/gênero ({captured.RestrictionLabel})"
+            };
+            btn.AddThemeFontSizeOverride("font_size", 12);
+            if (!compatible)
+                btn.Modulate = new Color(0.75f, 0.65f, 0.65f, 0.8f);
+
+            var iconTex = GetOrLoadIcon(captured.IconId);
+            if (iconTex is not null)
+                btn.Icon = iconTex;
+
+            btn.Pressed += () =>
+            {
+                _state.Equipment[_activePickerSlot].Item = captured;
+                RefreshSlotCard(_activePickerSlot);
+                _itemPickerPanel.Visible = false;
+                GlamourChanged?.Invoke();
+            };
+
+            _itemResultsBox.AddChild(btn);
+        }
+    }
+
+    private void OpenDyePicker(EquipmentSlot slot, int channel)
+    {
+        _activeDyeSlot = slot;
+        _activeDyeChannel = channel;
+        _itemPickerPanel.Visible = false;
+        _dyePickerPanel.Visible = true;
+        _dyePickerTitle.Text = $"{slot.ToDisplayNamePt()} — Tintura {channel}";
+        RefreshDyeGrid();
+        _dyeSearchEdit.GrabFocus();
+    }
+
+    private void RefreshDyeGrid()
+    {
+        if (_equipment is null) return;
+
+        foreach (Node child in _dyeGrid.GetChildren())
+            child.QueueFree();
+
+        var query = _dyeSearchEdit.Text?.Trim() ?? string.Empty;
+        var dyes = _equipment.GetAllDyes();
+
+        foreach (var dye in dyes)
+        {
+            if (dye.Id != 0 && !string.IsNullOrEmpty(query) &&
+                !dye.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var captured = dye;
+            var row = new Button
+            {
+                Alignment = HorizontalAlignment.Left,
+                CustomMinimumSize = new Vector2(0, 28),
+                ClipText = true,
+                TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                Text = captured.IsMetallic ? $"✦ {captured.Name}" : captured.Name,
+                TooltipText = captured.Name
+            };
+            row.AddThemeFontSizeOverride("font_size", 11);
+
+            if (captured.Id > 0)
+            {
+                var c = captured.Color;
+                var lum = c.Rf * 0.299f + c.Gf * 0.587f + c.Bf * 0.114f;
+                var style = new StyleBoxFlat
+                {
+                    BgColor = new Color(c.Rf, c.Gf, c.Bf, 1f),
+                    BorderColor = new Color(0f, 0f, 0f, 0.4f),
+                    BorderWidthLeft = 1,
+                    BorderWidthRight = 1,
+                    BorderWidthTop = 1,
+                    BorderWidthBottom = 1,
+                    CornerRadiusTopLeft = 3,
+                    CornerRadiusTopRight = 3,
+                    CornerRadiusBottomLeft = 3,
+                    CornerRadiusBottomRight = 3,
+                    ContentMarginLeft = 6,
+                    ContentMarginRight = 4
+                };
+                row.AddThemeStyleboxOverride("normal", style);
+                row.AddThemeStyleboxOverride("hover", style);
+                row.AddThemeStyleboxOverride("pressed", style);
+                var textCol = lum > 0.52f ? new Color(0.08f, 0.08f, 0.10f) : new Color(0.96f, 0.96f, 0.98f);
+                row.AddThemeColorOverride("font_color", textCol);
+                row.AddThemeColorOverride("font_hover_color", textCol);
+                row.AddThemeColorOverride("font_pressed_color", textCol);
+            }
+
+            row.Pressed += () =>
+            {
+                var eq = _state.Equipment[_activeDyeSlot];
+                if (_activeDyeChannel == 1)
+                    eq.Dye1Id = captured.Id;
+                else
+                    eq.Dye2Id = captured.Id;
+
+                RefreshSlotCard(_activeDyeSlot);
+                _dyePickerPanel.Visible = false;
+                GlamourChanged?.Invoke();
+            };
+
+            _dyeGrid.AddChild(row);
+        }
+    }
+
+    private void RefreshAllSlotCards()
+    {
+        foreach (EquipmentSlot slot in Enum.GetValues<EquipmentSlot>())
+            RefreshSlotCard(slot);
+    }
+
+    private void RefreshSlotCard(EquipmentSlot slot)
+    {
+        if (!_slotWidgets.TryGetValue(slot, out var w))
+            return;
+
+        var eq = _state.Equipment[slot];
+        if (eq.Item is not null)
+        {
+            w.ItemName.Text = eq.Item.Name;
+            w.Icon.Texture = GetOrLoadIcon(eq.Item.IconId);
+            w.ClearBtn.Disabled = false;
+            w.Dye1Btn.Disabled = eq.Item.DyeCount == 0;
+            w.Dye2Btn.Disabled = eq.Item.DyeCount < 2;
+        }
+        else
+        {
+            w.ItemName.Text = slot == EquipmentSlot.Head ? "Sem chapéu / elmo" : "Roupa base (Smallclothes)";
+            w.Icon.Texture = null;
+            w.ClearBtn.Disabled = true;
+            w.Dye1Btn.Disabled = true;
+            w.Dye2Btn.Disabled = true;
+        }
+
+        UpdateDyeButtonVisual(w.Dye1Swatch, w.Dye1Btn, eq.Dye1Id, "Tintura 1");
+        UpdateDyeButtonVisual(w.Dye2Swatch, w.Dye2Btn, eq.Dye2Id, "Tintura 2");
+    }
+
+    private void UpdateDyeButtonVisual(Panel swatch, Button btn, uint dyeId, string defaultLabel)
+    {
+        var stain = _equipment?.GetDyeById(dyeId);
+        Color bg = stain is not null
+            ? new Color(stain.Color.Rf, stain.Color.Gf, stain.Color.Bf, 1f)
+            : new Color(0.18f, 0.20f, 0.24f, 1f);
+
+        swatch.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = bg,
+            BorderColor = new Color(0.55f, 0.58f, 0.65f),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 3,
+            CornerRadiusTopRight = 3,
+            CornerRadiusBottomLeft = 3,
+            CornerRadiusBottomRight = 3
+        });
+
+        btn.Text = stain is not null ? stain.Name : defaultLabel;
+    }
+
+    private ImageTexture? GetOrLoadIcon(uint iconId)
+    {
+        if (iconId == 0 || _icons is null)
+            return null;
+
+        if (_itemIconCache.TryGetValue(iconId, out var cached))
+            return cached;
+
+        var decoded = _icons.DecodeIcon(iconId);
+        var tex = TextureBuilder.CreateTexture(decoded);
+        _itemIconCache[iconId] = tex;
+        return tex;
+    }
+
+    private static PanelContainer CreateDrawerPanel()
+    {
+        var panel = new PanelContainer();
+        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.08f, 0.09f, 0.12f),
+            BorderColor = new Color(0.45f, 0.40f, 0.26f),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 5,
+            CornerRadiusTopRight = 5,
+            CornerRadiusBottomLeft = 5,
+            CornerRadiusBottomRight = 5,
+            ContentMarginLeft = 8,
+            ContentMarginRight = 8,
+            ContentMarginTop = 8,
+            ContentMarginBottom = 8
+        });
+        return panel;
+    }
+}

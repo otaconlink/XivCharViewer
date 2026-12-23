@@ -1,0 +1,171 @@
+using XivViewer.Core.Models;
+using XivViewer.Core.Services;
+
+namespace XivViewer.Core.Decoders;
+
+public sealed class ModelDecoder
+{
+    private readonly GameDataService _data;
+    private readonly DawntrailMdlParser _parser;
+    private readonly PbdDeformer _pbd;
+    private readonly EqpService _eqp;
+
+    public ModelDecoder(
+        GameDataService data,
+        MaterialDecoder materials,
+        PbdDeformer? pbd = null,
+        EqpService? eqp = null)
+    {
+        _data = data;
+        _parser = new DawntrailMdlParser(data, materials);
+        _pbd = pbd ?? new PbdDeformer(data);
+        _eqp = eqp ?? new EqpService(data);
+    }
+
+    public DecodedPart? DecodePart(
+        string partSlot,
+        string modelPath,
+        int? targetRaceCode = null,
+        int targetBodyId = 1,
+        int materialVariant = 1,
+        EquipmentSlot? equipmentSlot = null,
+        IReadOnlySet<string>? hiddenAttributes = null,
+        IReadOnlySet<string>? activeShapes = null)
+    {
+        var part = _parser.DecodePart(
+            partSlot, modelPath, targetRaceCode, targetBodyId,
+            materialVariant, equipmentSlot, hiddenAttributes, activeShapes);
+        if (part is null)
+            return null;
+
+        // Apply PBD racial deformation whenever a shared mesh (e.g. c0201 body/gear or c0101 shared hair)
+        // is worn by a different target race (e.g. Viera c1801, Elezen c0601, Miqo'te c0801, Au Ra c1401).
+        if (targetRaceCode.HasValue && part.SourceRaceCode != targetRaceCode.Value)
+        {
+            foreach (var mesh in part.Meshes)
+                _pbd.DeformMesh(mesh, part.SourceRaceCode, targetRaceCode.Value);
+        }
+
+        return part;
+    }
+
+    public List<DecodedPart> DecodeCharacter(CharacterState state, EquipmentCatalog? equipmentCatalog = null)
+    {
+        int targetRace = PathResolver.GetRaceCode(state.Clan, state.Gender);
+        int targetBodyId = PathResolver.GetBodySkinMaterialId(state.Clan);
+        var basePaths = PathResolver.ResolveCharacterModelPaths(_data, state);
+        var parts = new List<DecodedPart>(8);
+
+        // Compute EQP anti-clipping hidden attribute sets for Legs (vs Boots), Body (vs Gloves), and Hair (vs Head)
+        var hiddenLegAttrs = _eqp.GetHiddenAttributesForLegs(state);
+        var hiddenBodyAttrs = _eqp.GetHiddenAttributesForBody(state);
+        bool hideFullHair = _eqp.DoesHeadHideHair(state);
+        var hiddenHairAttrs = _eqp.GetHiddenAttributesForHair(state);
+
+        // Build active Face Shape Keys (Jaw, Eye Shape, Iris Size, Eyebrows, Nose, Mouth)
+        var faceShapes = BuildActiveFaceShapes(state);
+        // Hide disabled Facial Feature submeshes (atr_fv_a..atr_fv_g)
+        var hiddenFaceAttrs = BuildHiddenFaceFeatureAttributes(state);
+
+        // 1. Non-equipment parts (Face, Hair, Tail, Ear)
+        foreach (var slotName in new[] { "Face", "Hair", "Tail", "Ear" })
+        {
+            if (slotName == "Hair" && hideFullHair)
+                continue;
+
+            if (!basePaths.TryGetValue(slotName, out var path))
+                continue;
+
+            IReadOnlySet<string>? attrsToHide = slotName == "Hair"
+                ? hiddenHairAttrs
+                : slotName == "Face"
+                    ? hiddenFaceAttrs
+                    : null;
+            IReadOnlySet<string>? shapesToApply = slotName == "Face" ? faceShapes : null;
+            var decoded = DecodePart(slotName, path, targetRace, targetBodyId, hiddenAttributes: attrsToHide, activeShapes: shapesToApply);
+            if (decoded is not null && decoded.Meshes.Count > 0)
+                parts.Add(decoded);
+        }
+
+        // 2. Equipment slots (Head, Body, Hands, Legs, Feet) — fall back to smallclothes e0000 when unequipped
+        foreach (EquipmentSlot eqSlot in Enum.GetValues<EquipmentSlot>())
+        {
+            IReadOnlySet<string>? hiddenAttrs = eqSlot switch
+            {
+                EquipmentSlot.Legs => hiddenLegAttrs,
+                EquipmentSlot.Body => hiddenBodyAttrs,
+                _ => null
+            };
+
+            state.Equipment.TryGetValue(eqSlot, out var eqState);
+            var item = eqState?.Item;
+
+            if (item is not null && item.CanBeEquippedBy(state.Clan, state.Gender))
+            {
+                var eqPath = PathResolver.ResolveEquipmentModelPath(_data, targetRace, item.ModelId, eqSlot);
+                if (eqPath is not null)
+                {
+                    int matVariant = equipmentCatalog?.ResolveMaterialVariant(item.ModelId, eqSlot, item.VariantId)
+                        ?? Math.Max(1, (int)item.VariantId);
+
+                    var decoded = DecodePart($"Gear_{eqSlot}", eqPath, targetRace, targetBodyId, matVariant, eqSlot, hiddenAttrs);
+                    if (decoded is not null && decoded.Meshes.Count > 0)
+                    {
+                        if (equipmentCatalog is not null)
+                        {
+                            decoded.Dye1Color = eqState!.Dye1Id > 0 ? equipmentCatalog.GetDyeById(eqState.Dye1Id)?.Color : null;
+                            decoded.Dye2Color = eqState!.Dye2Id > 0 ? equipmentCatalog.GetDyeById(eqState.Dye2Id)?.Color : null;
+                        }
+                        parts.Add(decoded);
+                        continue;
+                    }
+                }
+            }
+
+            // Unequipped fallback: smallclothes (except Head, which is bare when unequipped)
+            if (eqSlot != EquipmentSlot.Head)
+            {
+                string smallclothesKey = $"Body_{eqSlot.ToModelSuffix()}";
+                if (basePaths.TryGetValue(smallclothesKey, out var scPath))
+                {
+                    var decoded = DecodePart(smallclothesKey, scPath, targetRace, targetBodyId, hiddenAttributes: hiddenAttrs);
+                    if (decoded is not null && decoded.Meshes.Count > 0)
+                        parts.Add(decoded);
+                }
+            }
+        }
+
+        return parts;
+    }
+
+    private static HashSet<string> BuildActiveFaceShapes(CharacterState state)
+    {
+        var shapes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        AddIndexedShape(shapes, "shp_chk_", state.Jaw);
+        AddIndexedShape(shapes, "shp_eye_", state.EyeShape);
+        AddIndexedShape(shapes, "shp_irs_", state.IrisSize);
+        AddIndexedShape(shapes, "shp_brw_", state.Eyebrows);
+        AddIndexedShape(shapes, "shp_nse_", state.Nose);
+        AddIndexedShape(shapes, "shp_mth_", state.Mouth);
+        return shapes;
+    }
+
+    private static void AddIndexedShape(HashSet<string> shapes, string prefix, int index)
+    {
+        if (index <= 0 || index > 26)
+            return;
+        char letter = (char)('a' + (index - 1));
+        shapes.Add(prefix + letter);
+    }
+
+    private static HashSet<string> BuildHiddenFaceFeatureAttributes(CharacterState state)
+    {
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < 7; i++)
+        {
+            if ((state.FacialFeatureMask & (1 << i)) == 0)
+                hidden.Add($"atr_fv_{(char)('a' + i)}");
+        }
+        return hidden;
+    }
+}

@@ -1,0 +1,214 @@
+using System.Numerics;
+using Lumina.Data;
+using XivViewer.Core.Models;
+using XivViewer.Core.Services;
+
+namespace XivViewer.Core.Decoders;
+
+/// <summary>
+/// Loads FFXIV .sklb base body and facial skeletons via our pure-C# HavokTagfileReader (Read-Only),
+/// merging racial facial rigs (j_f_*) cleanly onto j_kao for full facial expression animation.
+/// </summary>
+public sealed class SkeletonDecoder
+{
+    private readonly GameDataService _data;
+    private readonly Dictionary<int, XivSkeleton?> _baseCache = new();
+    private readonly Dictionary<(int Race, int Face), XivSkeleton?> _faceCache = new();
+    private readonly Dictionary<(int Race, int Face), XivSkeleton?> _combinedCache = new();
+
+    public SkeletonDecoder(GameDataService data)
+    {
+        _data = data;
+    }
+
+    public XivSkeleton? GetBaseSkeleton(int raceCode)
+    {
+        if (_baseCache.TryGetValue(raceCode, out var cached))
+            return cached;
+
+        var skel = LoadSkeletonFile($"chara/human/c{raceCode:D4}/skeleton/base/b0001/skl_c{raceCode:D4}b0001.sklb", raceCode, 0);
+        if (skel is null && raceCode != 101)
+        {
+            int fb = raceCode % 200 == 1 ? 101 : 201;
+            skel = LoadSkeletonFile($"chara/human/c{fb:D4}/skeleton/base/b0001/skl_c{fb:D4}b0001.sklb", fb, 0);
+        }
+
+        _baseCache[raceCode] = skel;
+        return skel;
+    }
+
+    /// <summary>
+    /// Resolves and loads the racial facial skeleton (skl_cXXXXfYYYY.sklb) containing ~80 j_f_* bones.
+    /// </summary>
+    public XivSkeleton? GetFaceSkeleton(int raceCode, int requestedFaceId)
+    {
+        var key = (raceCode, requestedFaceId);
+        if (_faceCache.TryGetValue(key, out var cached))
+            return cached;
+
+        XivSkeleton? skel = TryLoadFaceSkeletonForRace(raceCode, requestedFaceId);
+        if (skel is null)
+        {
+            int fallbackRace = raceCode % 200 == 1 ? 101 : 201;
+            if (fallbackRace != raceCode)
+                skel = TryLoadFaceSkeletonForRace(fallbackRace, requestedFaceId);
+        }
+
+        _faceCache[key] = skel;
+        return skel;
+    }
+
+    /// <summary>
+    /// Returns a merged skeleton combining the 106-bone base body skeleton with the ~80-bone racial facial skeleton
+    /// attached directly under j_kao so facial expressions & blinks animate all face meshes.
+    /// </summary>
+    public XivSkeleton? GetCombinedSkeleton(int raceCode, int requestedFaceId)
+    {
+        var key = (raceCode, requestedFaceId);
+        if (_combinedCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var baseSkel = GetBaseSkeleton(raceCode);
+        if (baseSkel is null)
+        {
+            _combinedCache[key] = null;
+            return null;
+        }
+
+        var faceSkel = GetFaceSkeleton(raceCode, requestedFaceId);
+        if (faceSkel is null || faceSkel.Bones.Count == 0)
+        {
+            _combinedCache[key] = baseSkel;
+            return baseSkel;
+        }
+
+        var mergedBones = new List<XivBone>(baseSkel.Bones.Count + faceSkel.Bones.Count);
+        var merged = new XivSkeleton
+        {
+            RaceCode = baseSkel.RaceCode,
+            FaceSkeletonId = faceSkel.FaceSkeletonId,
+            Bones = mergedBones
+        };
+
+        // 1. Copy all base body bones verbatim (preserving exact indices 0..N-1)
+        foreach (var b in baseSkel.Bones)
+        {
+            mergedBones.Add(b);
+            merged.BoneIndexByName[b.Name] = b.Index;
+        }
+
+        // 2. Attach facial skeleton bones under j_kao (or matching existing bone name)
+        int fallbackHeadIdx = Math.Max(0, merged.FindBone("j_kao"));
+        var faceToMerged = new int[faceSkel.Bones.Count];
+
+        for (int i = 0; i < faceSkel.Bones.Count; i++)
+        {
+            var fb = faceSkel.Bones[i];
+            int existing = merged.FindBone(fb.Name);
+            if (existing >= 0)
+            {
+                faceToMerged[i] = existing;
+                continue;
+            }
+
+            int parentIdx = fb.ParentIndex >= 0 && fb.ParentIndex < i
+                ? faceToMerged[fb.ParentIndex]
+                : fallbackHeadIdx;
+
+            int newIdx = mergedBones.Count;
+            mergedBones.Add(new XivBone(newIdx, fb.Name, parentIdx, fb.LocalPos, fb.LocalRot, fb.LocalScale));
+            merged.BoneIndexByName[fb.Name] = newIdx;
+            faceToMerged[i] = newIdx;
+        }
+
+        _combinedCache[key] = merged;
+        return merged;
+    }
+
+    private XivSkeleton? TryLoadFaceSkeletonForRace(int raceCode, int requestedFaceId)
+    {
+        var candidates = new List<int>(16);
+        if (requestedFaceId > 0) candidates.Add(requestedFaceId);
+        if (requestedFaceId > 100) candidates.Add(requestedFaceId - 100);
+        // Most races share f0002 as the canonical base facial skeleton
+        candidates.Add(2);
+        for (int f = 1; f <= 10; f++)
+            candidates.Add(f);
+
+        var tried = new HashSet<int>();
+        foreach (int fId in candidates)
+        {
+            if (!tried.Add(fId)) continue;
+            string path = $"chara/human/c{raceCode:D4}/skeleton/face/f{fId:D4}/skl_c{raceCode:D4}f{fId:D4}.sklb";
+            if (!_data.FileExists(path)) continue;
+
+            var skel = LoadSkeletonFile(path, raceCode, fId);
+            if (skel is not null && skel.Bones.Count > 0 &&
+                (skel.FindBone("j_f_ago") >= 0 || skel.FindBone("j_f_face") >= 0))
+                return skel;
+        }
+
+        return null;
+    }
+
+    private XivSkeleton? LoadSkeletonFile(string path, int raceCode, int faceSkeletonId)
+    {
+        var raw = _data.GetFile<FileResource>(path);
+        if (raw is null || raw.Data.Length < 16)
+            return null;
+
+        uint ver = BitConverter.ToUInt32(raw.Data, 4);
+        // Both pre-7.0 ("1300" = 0x31333030) and Dawntrail ("1301" = 0x31333031) store 32-bit havokOff at offset 12
+        int havokOff = (ver == 0x31333030 || ver == 0x31333031)
+            ? BitConverter.ToInt32(raw.Data, 12)
+            : BitConverter.ToUInt16(raw.Data, 10);
+
+        if (havokOff <= 0 || havokOff + 8 >= raw.Data.Length)
+            return null;
+
+        var objects = new HavokTagfileReader(raw.Data, havokOff).ParseAll();
+
+        var hkSkel = objects.FirstOrDefault(o => o.Class.Name == "hkaSkeleton");
+        if (hkSkel is null)
+            return null;
+
+        var parents = hkSkel.Get<int[]>("parentIndices");
+        var hkBones = hkSkel.Get<HavokTagfileReader.HkObject[]>("bones");
+        var refPose = hkSkel.Get<float[][]>("referencePose");
+        if (parents is null || hkBones is null || refPose is null)
+            return null;
+
+        int count = Math.Min(hkBones.Length, Math.Min(parents.Length, refPose.Length));
+        var bones = new List<XivBone>(count);
+        var skel = new XivSkeleton
+        {
+            RaceCode = raceCode,
+            FaceSkeletonId = faceSkeletonId,
+            Bones = bones
+        };
+
+        for (int i = 0; i < count; i++)
+        {
+            string name = hkBones[i].Get<string>("name") ?? $"bone_{i}";
+            int parent = parents[i];
+            var p = refPose[i];
+
+            var pos = new Vector3(p[0], p[1], p[2]);
+            var rot = new Quaternion(p[4], p[5], p[6], p[7]);
+            if (rot.LengthSquared() > 0.0001f)
+                rot = Quaternion.Normalize(rot);
+            else
+                rot = Quaternion.Identity;
+
+            var scale = new Vector3(
+                MathF.Abs(p[8]) > 0.0001f ? p[8] : 1f,
+                MathF.Abs(p[9]) > 0.0001f ? p[9] : 1f,
+                MathF.Abs(p[10]) > 0.0001f ? p[10] : 1f);
+
+            bones.Add(new XivBone(i, name, parent, pos, rot, scale));
+            skel.BoneIndexByName[name] = i;
+        }
+
+        return skel;
+    }
+}

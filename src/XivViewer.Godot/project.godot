@@ -1,0 +1,36 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
+config_version=5
+
+[application]
+
+config/name="XivCharViewer"
+config/description="FFXIV 3D Character Creator & Viewer (Read-Only)"
+config/version="0.5.0"
+run/main_scene="res://Scenes/Main.tscn"
+config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+config/icon="res://Assets/icon.png"
+config/windows_native_icon="res://Assets/icon.ico"
+boot_splash/bg_color=Color(0.0588235, 0.0784314, 0.129412, 1)
+boot_splash/image="res://Assets/icon.png"
+boot_splash/fullsize=false
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/size/mode=2
+
+[dotnet]
+
+project/assembly_name="XivViewer.Godot"
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2

@@ -1,0 +1,130 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading 'v' (e.g. 0.5.0)"
+        required: true
+        default: "0.5.0"
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.7.2-stable"
+  GODOT_TEMPLATE_DIR: "4.7.2.stable.mono"
+
+jobs:
+  build-windows:
+    name: Build Windows x64 Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Determine release version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $ver = "${{ inputs.version }}".TrimStart("v")
+            $tag = "v$ver"
+          } else {
+            $tag = "${{ github.ref_name }}"
+            $ver = $tag.TrimStart("v")
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Building release $tag (version $ver)"
+
+      - name: Cache Godot 4.7.2 (.NET) and Export Templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/godot-bin
+            ${{ env.APPDATA }}/Godot/export_templates/${{ env.GODOT_TEMPLATE_DIR }}
+          key: godot-win-${{ env.GODOT_VERSION }}-mono-v1
+
+      - name: Download Godot 4.7.2 (.NET) and Export Templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $godotDir = Join-Path "${{ runner.temp }}" "godot-bin"
+          New-Item -ItemType Directory -Force -Path $godotDir | Out-Null
+
+          $godotZip = Join-Path "${{ runner.temp }}" "godot.zip"
+          $godotUrl = "https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_mono_win64.zip"
+          Write-Host "Downloading Godot from $godotUrl"
+          curl.exe -L --fail -sS -o $godotZip $godotUrl
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download Godot" }
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($godotZip, $godotDir)
+          Remove-Item -Force $godotZip
+
+          $tplZip = Join-Path "${{ runner.temp }}" "templates.zip"
+          $tplExtract = Join-Path "${{ runner.temp }}" "templates-extract"
+          $tplUrl = "https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_mono_export_templates.tpz"
+          Write-Host "Downloading Export Templates from $tplUrl"
+          curl.exe -L --fail -sS -o $tplZip $tplUrl
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download export templates" }
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($tplZip, $tplExtract)
+
+          $tplDest = Join-Path $env:APPDATA "Godot\export_templates\${{ env.GODOT_TEMPLATE_DIR }}"
+          New-Item -ItemType Directory -Force -Path $tplDest | Out-Null
+          Copy-Item -Path (Join-Path $tplExtract "templates\*") -Destination $tplDest -Recurse -Force
+
+          Remove-Item -Force $tplZip
+          Remove-Item -Recurse -Force $tplExtract
+
+      - name: Build & Package Windows Release
+        shell: pwsh
+        run: |
+          $godotDir = Join-Path "${{ runner.temp }}" "godot-bin"
+          $godotExe = (Get-ChildItem -Path $godotDir -Recurse -Filter "*mono*console.exe" | Select-Object -First 1).FullName
+          if (-not $godotExe) { throw "Godot mono console executable not found in $godotDir" }
+          .\scripts\build-release.ps1 -Version "${{ steps.meta.outputs.version }}" -GodotExe $godotExe
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64
+          path: |
+            dist/XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip
+            dist/SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: XivCharViewer ${{ steps.meta.outputs.tag }}
+          draft: false
+          prerelease: false
+          files: |
+            dist/XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip
+            dist/SHA256SUMS.txt
+          body: |
+            ## XivCharViewer ${{ steps.meta.outputs.tag }} (Windows x64)
+
+            Versão pronta para executar — **não precisa instalar Godot nem .NET SDK**.
+
+            ### Como usar
+            1. Baixe `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` e extraia em qualquer pasta.
+            2. Execute `XivCharViewer.exe`.
+            3. O aplicativo detecta automaticamente sua instalação local de **Final Fantasy XIV** (ou clique em **Pasta do Jogo** para selecionar manualmente).
+
+            > **Aviso do Windows SmartScreen:** Como este executável é open source e não possui certificado comercial de assinatura digital, o Windows pode exibir *"O Windows protegeu o computador"* na primeira execução. Clique em **Mais informações → Executar assim mesmo**. Você pode conferir a integridade do download com `SHA256SUMS.txt` (compilado automaticamente via GitHub Actions a partir do código-fonte).
+
+            > **Somente leitura (Read-Only):** Este pacote não contém nenhum asset da Square Enix e nunca modifica arquivos da pasta do FFXIV.
