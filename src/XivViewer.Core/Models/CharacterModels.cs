@@ -109,6 +109,9 @@ public sealed class CharacterState
         [EquipmentSlot.Feet] = new EquippedSlotState()
     };
 
+    // Headgear /visor toggle state (false = default/closed, true = toggled/open)
+    public bool VisorOpen { get; set; } = false;
+
     public CharacterState Clone()
     {
         var copy = new CharacterState
@@ -150,7 +153,8 @@ public sealed class CharacterState
             HairColor = HairColor,
             HairHighlightColor = HairHighlightColor,
             EyeColor = EyeColor,
-            EyeRightColor = EyeRightColor
+            EyeRightColor = EyeRightColor,
+            VisorOpen = VisorOpen
         };
         foreach (var (slot, eq) in Equipment)
             copy.Equipment[slot] = eq.Clone();

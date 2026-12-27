@@ -15,6 +15,7 @@ public sealed class SkeletonDecoder
     private readonly Dictionary<int, XivSkeleton?> _baseCache = new();
     private readonly Dictionary<(int Race, int Face), XivSkeleton?> _faceCache = new();
     private readonly Dictionary<(int Race, int Face), XivSkeleton?> _combinedCache = new();
+    private readonly Dictionary<string, XivSkeleton?> _extraCache = new(StringComparer.OrdinalIgnoreCase);
 
     public SkeletonDecoder(GameDataService data)
     {
@@ -59,10 +60,70 @@ public sealed class SkeletonDecoder
     }
 
     /// <summary>
-    /// Returns a merged skeleton combining the 106-bone base body skeleton with the ~80-bone racial facial skeleton
-    /// attached directly under j_kao so facial expressions & blinks animate all face meshes.
+    /// Returns a merged skeleton combining the 106-bone base body skeleton, the ~80-bone racial facial skeleton,
+    /// and optionally an equipped headgear's extra skeleton (skl_cYYYYmXXXX.sklb with j_ex_met_va/vb/vc hinge pivots)
+    /// attached directly under j_kao.
     /// </summary>
-    public XivSkeleton? GetCombinedSkeleton(int raceCode, int requestedFaceId)
+    public XivSkeleton? GetCombinedSkeleton(int raceCode, int requestedFaceId, string? extraHeadSkeletonPath = null)
+    {
+        var baseCombined = GetBaseAndFaceSkeleton(raceCode, requestedFaceId);
+        if (baseCombined is null || string.IsNullOrEmpty(extraHeadSkeletonPath))
+            return baseCombined;
+
+        var extraSkel = GetExtraSkeleton(extraHeadSkeletonPath, raceCode);
+        if (extraSkel is null || extraSkel.Bones.Count == 0)
+            return baseCombined;
+
+        var mergedBones = new List<XivBone>(baseCombined.Bones.Count + extraSkel.Bones.Count);
+        var merged = new XivSkeleton
+        {
+            RaceCode = baseCombined.RaceCode,
+            FaceSkeletonId = baseCombined.FaceSkeletonId,
+            Bones = mergedBones
+        };
+
+        foreach (var b in baseCombined.Bones)
+        {
+            mergedBones.Add(b);
+            merged.BoneIndexByName[b.Name] = b.Index;
+        }
+
+        int fallbackHeadIdx = Math.Max(0, merged.FindBone("j_kao"));
+        var extraToMerged = new int[extraSkel.Bones.Count];
+        for (int i = 0; i < extraSkel.Bones.Count; i++)
+        {
+            var eb = extraSkel.Bones[i];
+            int existing = merged.FindBone(eb.Name);
+            if (existing >= 0)
+            {
+                extraToMerged[i] = existing;
+                continue;
+            }
+
+            int parentIdx = eb.ParentIndex >= 0 && eb.ParentIndex < i
+                ? extraToMerged[eb.ParentIndex]
+                : fallbackHeadIdx;
+
+            int newIdx = mergedBones.Count;
+            mergedBones.Add(new XivBone(newIdx, eb.Name, parentIdx, eb.LocalPos, eb.LocalRot, eb.LocalScale));
+            merged.BoneIndexByName[eb.Name] = newIdx;
+            extraToMerged[i] = newIdx;
+        }
+
+        return merged;
+    }
+
+    public XivSkeleton? GetExtraSkeleton(string sklbPath, int raceCode)
+    {
+        if (_extraCache.TryGetValue(sklbPath, out var cached))
+            return cached;
+
+        var skel = _data.FileExists(sklbPath) ? LoadSkeletonFile(sklbPath, raceCode, 0) : null;
+        _extraCache[sklbPath] = skel;
+        return skel;
+    }
+
+    private XivSkeleton? GetBaseAndFaceSkeleton(int raceCode, int requestedFaceId)
     {
         var key = (raceCode, requestedFaceId);
         if (_combinedCache.TryGetValue(key, out var cached))

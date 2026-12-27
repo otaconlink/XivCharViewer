@@ -17,6 +17,7 @@ uniform bool is_legacy_colorset = false;
 uniform bool is_stockings = false;
 uniform vec4 skin_color : source_color = vec4(0.93, 0.78, 0.69, 1.0);
 uniform float normal_strength : hint_range(0.0, 2.0) = 0.85;
+uniform float emissive_scale : hint_range(0.0, 3.0) = 1.0;
 
 void fragment() {
     vec4 base_sample = has_base_tex ? texture(base_tex, UV) : vec4(1.0);
@@ -108,7 +109,7 @@ void fragment() {
     ROUGHNESS = roughness_val;
     METALLIC = metallic_val;
     SPECULAR = specular_val;
-    EMISSION = emissive_col;
+    EMISSION = emissive_col * emissive_scale;
 
     if (has_norm_tex) {
         vec2 n_xy = norm_sample.rg * 2.0 - 1.0;

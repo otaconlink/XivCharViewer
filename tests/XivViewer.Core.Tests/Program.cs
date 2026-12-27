@@ -153,4 +153,84 @@ finally
     if (File.Exists(tmpDat)) File.Delete(tmpDat);
 }
 
+// 9. Phase 6: Mask/Visor ex-bones, Racial Tail-Hole variants (atr_tls/atr_tlh), Miqo'te Ear Flaps & IMC AttributeMask
+Assert(PbdDeformer.ResolveExtraBoneParent("j_ex_met_va") == "j_kao", "Mask/visor bone j_ex_met_va maps to j_kao (head)");
+Assert(PbdDeformer.ResolveExtraBoneParent("j_ex_met_a") == "j_kao", "Hat extra bone j_ex_met_a maps to j_kao (head)");
+Assert(PbdDeformer.ResolveExtraBoneParent("j_ex_top_a_l") == "j_sebo_c", "Top extra bone j_ex_top_a_l maps to j_sebo_c (chest)");
+
+var eqpService = new EqpService(game);
+
+// 9a. Racial Tail-Hole switching (e0167_dwn has BOTH atr_tls=16 tris and atr_tlh=40 tris!)
+var tailPantsItem = new EquipmentItem(99901, "Test Tail Pants", 0, EquipmentSlot.Legs, 167, 1, 0, 1, EquipRestrictionFlags.Unrestricted, "");
+var miqoTailState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1 };
+miqoTailState.Equipment[EquipmentSlot.Legs] = new EquippedSlotState { Item = tailPantsItem };
+var hyurNoTailState = new CharacterState { Clan = XivClan.Midlander, Gender = XivGender.Female, FaceId = 1, HairId = 103 };
+hyurNoTailState.Equipment[EquipmentSlot.Legs] = new EquippedSlotState { Item = tailPantsItem };
+
+var miqoPantsPart = modelDec.DecodeCharacter(miqoTailState, equipment).First(p => p.PartSlot == "Gear_Legs");
+var hyurPantsPart = modelDec.DecodeCharacter(hyurNoTailState, equipment).First(p => p.PartSlot == "Gear_Legs");
+int miqoPantsTris = miqoPantsPart.Meshes.Sum(m => m.Indices.Length / 3);
+int hyurPantsTris = hyurPantsPart.Meshes.Sum(m => m.Indices.Length / 3);
+Assert(miqoPantsTris != hyurPantsTris && miqoPantsTris == 984 && hyurPantsTris == 1008,
+    $"Racial tail-hole e0167_dwn switches atr_tlh/atr_tls (Miqo'te={miqoPantsTris} tris w/ hole vs Midlander={hyurPantsTris} tris closed)");
+
+// 9b. Miqo'te Ear Flaps (atr_top on Face & Hair) under closed helmet vs open goggles + shp_hib under hats
+var miqoBareState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1 };
+int bareFaceTris = modelDec.DecodeCharacter(miqoBareState, equipment).First(p => p.PartSlot == "Face").Meshes.Sum(m => m.Indices.Length / 3);
+
+var celataItem = new EquipmentItem(99902, "Bronze Celata", 0, EquipmentSlot.Head, 3, 1, 0, 1, EquipRestrictionFlags.Unrestricted, "");
+var miqoHelmState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1 };
+miqoHelmState.Equipment[EquipmentSlot.Head] = new EquippedSlotState { Item = celataItem };
+var helmParts = modelDec.DecodeCharacter(miqoHelmState, equipment);
+int helmFaceTris = helmParts.First(p => p.PartSlot == "Face").Meshes.Sum(m => m.Indices.Length / 3);
+Assert(helmParts.All(p => p.PartSlot != "Hair") && helmFaceTris == bareFaceTris - 34,
+    $"Closed helmet e0003 hides Hair & Miqo'te Face ear flaps atr_top ({bareFaceTris} -> {helmFaceTris} tris)");
+
+var fatCatHood = new EquipmentItem(99903, "Fat Cat Hood", 0, EquipmentSlot.Head, 6154, 1, 0, 1, EquipRestrictionFlags.Unrestricted, "");
+var miqoHoodState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1 };
+miqoHoodState.Equipment[EquipmentSlot.Head] = new EquippedSlotState { Item = fatCatHood };
+var hoodParts = modelDec.DecodeCharacter(miqoHoodState, equipment);
+int hoodFaceTris = hoodParts.First(p => p.PartSlot == "Face").Meshes.Sum(m => m.Indices.Length / 3);
+var hoodHairPart = hoodParts.FirstOrDefault(p => p.PartSlot == "Hair");
+Assert(hoodFaceTris == bareFaceTris - 34 && hoodHairPart is not null,
+    $"Fat Cat Hood e6154 hides Miqo'te Face ear flaps ({hoodFaceTris} tris) while keeping Hair bangs ({hoodHairPart?.Meshes.Sum(m => m.Indices.Length / 3)} tris)");
+
+var gogglesItem = new EquipmentItem(99904, "No.2 Type B Goggles", 0, EquipmentSlot.Head, 649, 1, 0, 1, EquipRestrictionFlags.Unrestricted, "");
+var miqoGogglesState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1 };
+miqoGogglesState.Equipment[EquipmentSlot.Head] = new EquippedSlotState { Item = gogglesItem };
+int gogglesFaceTris = modelDec.DecodeCharacter(miqoGogglesState, equipment).First(p => p.PartSlot == "Face").Meshes.Sum(m => m.Indices.Length / 3);
+Assert(gogglesFaceTris == bareFaceTris, $"Open goggles e0649 keeps Miqo'te ear flaps visible ({gogglesFaceTris} tris)");
+
+// 9c. IMC AttributeMask hides overlapping hat variants (Felt Cavalier's Hat e0016 v1 AttrMask=0x03F0 hides atr_mv_a..d)
+var (_, cavMask) = equipment.ResolveVariantInfo(16, EquipmentSlot.Head, 1);
+Assert(cavMask == 0x03F0, $"IMC AttributeMask resolved for e0016 Head v1 (0x{cavMask:X4})");
+
+// 9d. Hats with HeadHideScalp (e.g. Aetherial Hunting Hat e0009) hide upper hair crown atr_kam while keeping bangs & Miqo'te ears
+var huntingHat = new EquipmentItem(99905, "Aetherial Hunting Hat", 0, EquipmentSlot.Head, 9, 1, 0, 1, EquipRestrictionFlags.Unrestricted, "");
+var miqoHatState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 2, TailOrEarId = 1 };
+int bareH2Tris = modelDec.DecodeCharacter(miqoHatState, equipment).First(p => p.PartSlot == "Hair").Meshes.Sum(m => m.Indices.Length / 3);
+miqoHatState.Equipment[EquipmentSlot.Head] = new EquippedSlotState { Item = huntingHat };
+int underHatH2Tris = modelDec.DecodeCharacter(miqoHatState, equipment).First(p => p.PartSlot == "Hair").Meshes.Sum(m => m.Indices.Length / 3);
+Assert(underHatH2Tris < bareH2Tris && underHatH2Tris == 551,
+    $"Hunting Hat e0009 (HeadHideScalp) hides upper hair crown atr_kam ({bareH2Tris} -> {underHatH2Tris} tris, keeping bangs & ears)");
+
+// 10. Headgear /visor (gimmickparameter.gmp + extra_met.est + extra helmet skeleton merging)
+var gmpService = new GmpService(game);
+var visorAlex = gmpService.GetVisorEntry(397);
+Assert(visorAlex.Enabled && visorAlex.RotationA == 180 && visorAlex.RotationB == 180,
+    $"GMP /visor e0397 Alexandrian Visor decoded ({visorAlex.SummaryLabel})");
+var visorBozjan = gmpService.GetVisorEntry(669);
+Assert(visorBozjan.Enabled && visorBozjan.Animated && visorBozjan.RotationA == 20,
+    $"GMP /visor e0669 Bozjan Goggles decoded ({visorBozjan.SummaryLabel})");
+var visorLateAllagan = gmpService.GetVisorEntry(626);
+Assert(visorLateAllagan.Enabled && !visorLateAllagan.HasMechanicalRotation,
+    $"GMP /visor e0626 Late Allagan glow visor decoded ({visorLateAllagan.SummaryLabel})");
+Assert(!gmpService.HasVisor(649), "No.2 Type B Goggles e0649 correctly reports no /visor");
+
+string? extraSkel397 = gmpService.ResolveHeadExtraSkeletonPath(game, 397, 801);
+Assert(extraSkel397 is not null, $"extra_met.est resolved extra head skeleton: {extraSkel397}");
+var skelWithVisor = skelDec.GetCombinedSkeleton(801, 1, extraSkel397);
+Assert(skelWithVisor is not null && skelWithVisor.FindBone("j_ex_met_va") >= 0 && skelWithVisor.FindBone("j_ex_met_vb") >= 0,
+    $"Merged skeleton includes extra visor hinge bones j_ex_met_va & j_ex_met_vb ({skelWithVisor?.Bones.Count} bones)");
+
 Console.WriteLine($"\nALL {passed} CHECKS PASSED!");

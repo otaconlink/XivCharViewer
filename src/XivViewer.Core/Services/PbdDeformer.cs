@@ -197,7 +197,14 @@ public sealed class PbdDeformer
         bool anyNonIdentity = false;
         for (int b = 0; b < mesh.BoneNames.Length; b++)
         {
-            var m = GetBoneTransform(sourceRace, targetRace, mesh.BoneNames[b]);
+            string bName = mesh.BoneNames[b];
+            var m = GetBoneTransform(sourceRace, targetRace, bName);
+            if (m == Matrix4x4.Identity)
+            {
+                string? fallbackBone = ResolveExtraBoneParent(bName);
+                if (fallbackBone is not null)
+                    m = GetBoneTransform(sourceRace, targetRace, fallbackBone);
+            }
             boneMats[b] = m;
             if (m != Matrix4x4.Identity)
                 anyNonIdentity = true;
@@ -244,6 +251,49 @@ public sealed class PbdDeformer
         Matrix4x4 m = (boneIdx >= 0 && boneIdx < boneMats.Length) ? boneMats[boneIdx] : Matrix4x4.Identity;
         outPos += Vector3.Transform(pos, m) * weight;
         outNrm += Vector3.TransformNormal(nrm, m) * weight;
+    }
+
+    public static string? ResolveExtraBoneParent(string boneName)
+    {
+        if (string.IsNullOrEmpty(boneName))
+            return null;
+
+        if (boneName.StartsWith("j_ex_met", StringComparison.Ordinal) ||
+            boneName.StartsWith("n_met", StringComparison.Ordinal) ||
+            boneName.StartsWith("n_ear", StringComparison.Ordinal) ||
+            boneName.StartsWith("j_f_", StringComparison.Ordinal) ||
+            boneName.StartsWith("j_ex_h", StringComparison.Ordinal) ||
+            boneName.Contains("kami", StringComparison.Ordinal) ||
+            boneName.Contains("mimi", StringComparison.Ordinal))
+            return "j_kao";
+
+        if (boneName.StartsWith("j_ex_top", StringComparison.Ordinal))
+        {
+            if (boneName.Contains("sako_l", StringComparison.Ordinal)) return "j_sako_l";
+            if (boneName.Contains("sako_r", StringComparison.Ordinal)) return "j_sako_r";
+            return "j_sebo_c";
+        }
+
+        if (boneName.StartsWith("j_ex_dwn", StringComparison.Ordinal) ||
+            boneName.Contains("sippo", StringComparison.Ordinal) ||
+            boneName.StartsWith("j_sk_", StringComparison.Ordinal))
+            return "j_kosi";
+
+        if (boneName.StartsWith("j_ex_glv", StringComparison.Ordinal))
+        {
+            if (boneName.EndsWith("_l", StringComparison.Ordinal)) return "j_te_l";
+            if (boneName.EndsWith("_r", StringComparison.Ordinal)) return "j_te_r";
+            return "j_sebo_c";
+        }
+
+        if (boneName.StartsWith("j_ex_sho", StringComparison.Ordinal))
+        {
+            if (boneName.EndsWith("_l", StringComparison.Ordinal)) return "j_asi_c_l";
+            if (boneName.EndsWith("_r", StringComparison.Ordinal)) return "j_asi_c_r";
+            return "j_kosi";
+        }
+
+        return null;
     }
 
     private List<PbdNode> GetAncestors(PbdNode start)

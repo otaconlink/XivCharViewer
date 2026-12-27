@@ -12,7 +12,7 @@ config_version=5
 
 config/name="XivCharViewer"
 config/description="FFXIV 3D Character Creator & Viewer (Read-Only)"
-config/version="0.5.0"
+config/version="0.5.1"
 run/main_scene="res://Scenes/Main.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://Assets/icon.png"

@@ -13,13 +13,16 @@ namespace XivViewer.Godot.UI;
 public sealed partial class GlamourPanel : VBoxContainer
 {
     public event Action? GlamourChanged;
+    public event Action<bool>? VisorToggled;
 
     private EquipmentCatalog? _equipment;
     private CharacterCatalog? _icons;
+    private GmpService? _gmp;
     private CharacterState _state = new();
 
     private readonly Dictionary<EquipmentSlot, SlotRowWidgets> _slotWidgets = new();
     private Label _summaryLabel = null!;
+    private Button? _visorBtn;
 
     // Inline Item Search Drawer
     private PanelContainer _itemPickerPanel = null!;
@@ -56,10 +59,11 @@ public sealed partial class GlamourPanel : VBoxContainer
         BuildUI();
     }
 
-    public void Initialize(EquipmentCatalog equipment, CharacterCatalog iconCatalog, CharacterState state)
+    public void Initialize(EquipmentCatalog equipment, CharacterCatalog iconCatalog, CharacterState state, GmpService? gmp = null)
     {
         _equipment = equipment;
         _icons = iconCatalog;
+        _gmp = gmp;
         _state = state;
 
         _equipment.EnsureLoaded();
@@ -82,6 +86,8 @@ public sealed partial class GlamourPanel : VBoxContainer
                 eq.Item = null;
                 eq.Dye1Id = 0;
                 eq.Dye2Id = 0;
+                if (slot == EquipmentSlot.Head)
+                    _state.VisorOpen = false;
             }
         }
 
@@ -120,6 +126,7 @@ public sealed partial class GlamourPanel : VBoxContainer
                 eq.Dye1Id = 0;
                 eq.Dye2Id = 0;
             }
+            _state.VisorOpen = false;
             _itemPickerPanel.Visible = false;
             _dyePickerPanel.Visible = false;
             RefreshAllSlotCards();
@@ -316,6 +323,8 @@ public sealed partial class GlamourPanel : VBoxContainer
             _state.Equipment[slot].Item = null;
             _state.Equipment[slot].Dye1Id = 0;
             _state.Equipment[slot].Dye2Id = 0;
+            if (slot == EquipmentSlot.Head)
+                _state.VisorOpen = false;
             RefreshSlotCard(slot);
             GlamourChanged?.Invoke();
         };
@@ -332,6 +341,26 @@ public sealed partial class GlamourPanel : VBoxContainer
         dyeRow.AddChild(d1Btn);
         dyeRow.AddChild(d2Swatch);
         dyeRow.AddChild(d2Btn);
+
+        if (slot == EquipmentSlot.Head)
+        {
+            _visorBtn = new Button
+            {
+                Text = "Visor (/visor): Indisponível",
+                Disabled = true,
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                TooltipText = "Alterna o visor do elmo/chapéu/óculos quando suportado pelo item"
+            };
+            _visorBtn.AddThemeFontSizeOverride("font_size", 11);
+            XivTheme.StylePillActionButton(_visorBtn);
+            _visorBtn.Pressed += () =>
+            {
+                _state.VisorOpen = !_state.VisorOpen;
+                UpdateVisorButtonVisual();
+                VisorToggled?.Invoke(_state.VisorOpen);
+            };
+            outer.AddChild(_visorBtn);
+        }
 
         _slotWidgets[slot] = new SlotRowWidgets
         {
@@ -401,6 +430,8 @@ public sealed partial class GlamourPanel : VBoxContainer
         {
             var captured = item;
             bool compatible = captured.CanBeEquippedBy(_state.Clan, _state.Gender);
+            bool hasVisor = _activePickerSlot == EquipmentSlot.Head && (_gmp?.HasVisor(captured.ModelId) ?? false);
+            string visorTag = hasVisor ? " [Visor]" : "";
             string dyeTag = captured.DyeCount >= 2 ? " [2c]" : captured.DyeCount == 1 ? " [1c]" : "";
             string restrTag = !string.IsNullOrEmpty(captured.RestrictionLabel) ? $" [{captured.RestrictionLabel}]" : "";
             string prefix = compatible ? "" : "🔒 ";
@@ -413,9 +444,9 @@ public sealed partial class GlamourPanel : VBoxContainer
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
                 ExpandIcon = true,
                 Disabled = !compatible,
-                Text = $"{prefix}{captured.Name}{restrTag}{dyeTag}",
+                Text = $"{prefix}{captured.Name}{visorTag}{restrTag}{dyeTag}",
                 TooltipText = compatible
-                    ? $"{captured.Name} (Lv.{captured.EquipLevel} • Modelo e{captured.ModelId:D4} v{captured.VariantId}){(string.IsNullOrEmpty(captured.RestrictionLabel) ? "" : $" • Restrição: {captured.RestrictionLabel}")}"
+                    ? $"{captured.Name} (Lv.{captured.EquipLevel} • Modelo e{captured.ModelId:D4} v{captured.VariantId}){(hasVisor ? " • Suporta /visor" : "")}{(string.IsNullOrEmpty(captured.RestrictionLabel) ? "" : $" • Restrição: {captured.RestrictionLabel}")}"
                     : $"Bloqueado para esta raça/gênero ({captured.RestrictionLabel})"
             };
             btn.AddThemeFontSizeOverride("font_size", 12);
@@ -429,6 +460,8 @@ public sealed partial class GlamourPanel : VBoxContainer
             btn.Pressed += () =>
             {
                 _state.Equipment[_activePickerSlot].Item = captured;
+                if (_activePickerSlot == EquipmentSlot.Head)
+                    _state.VisorOpen = false;
                 RefreshSlotCard(_activePickerSlot);
                 _itemPickerPanel.Visible = false;
                 GlamourChanged?.Invoke();
@@ -554,6 +587,35 @@ public sealed partial class GlamourPanel : VBoxContainer
 
         UpdateDyeButtonVisual(w.Dye1Swatch, w.Dye1Btn, eq.Dye1Id, "Tintura 1");
         UpdateDyeButtonVisual(w.Dye2Swatch, w.Dye2Btn, eq.Dye2Id, "Tintura 2");
+
+        if (slot == EquipmentSlot.Head)
+            UpdateVisorButtonVisual();
+    }
+
+    private void UpdateVisorButtonVisual()
+    {
+        if (_visorBtn is null)
+            return;
+
+        var headItem = _state.Equipment[EquipmentSlot.Head].Item;
+        var gmp = (headItem is not null && _gmp is not null)
+            ? _gmp.GetVisorEntry(headItem.ModelId)
+            : GmpEntry.Disabled;
+
+        if (!gmp.Enabled)
+        {
+            _visorBtn.Disabled = true;
+            _visorBtn.Text = headItem is null ? "Visor (/visor): Sem item equipado" : "Visor (/visor): Não suportado";
+            _visorBtn.TooltipText = "Esta peça de cabeça não possui opção de /visor no jogo.";
+            XivTheme.StylePillActionButton(_visorBtn, highlighted: false);
+        }
+        else
+        {
+            _visorBtn.Disabled = false;
+            _visorBtn.Text = _state.VisorOpen ? "Visor (/visor): Aberto" : "Visor (/visor): Fechado";
+            _visorBtn.TooltipText = $"Alternar Visor (/visor) — {gmp.SummaryLabel}";
+            XivTheme.StylePillActionButton(_visorBtn, highlighted: _state.VisorOpen);
+        }
     }
 
     private void UpdateDyeButtonVisual(Panel swatch, Button btn, uint dyeId, string defaultLabel)

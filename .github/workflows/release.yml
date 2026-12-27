@@ -9,7 +9,7 @@ on:
       version:
         description: "Release version without leading 'v' (e.g. 0.5.0)"
         required: true
-        default: "0.5.0"
+        default: "0.5.1"
 
 permissions:
   contents: write
@@ -121,11 +121,19 @@ jobs:
             Ready-to-run standalone build — **no Godot or .NET SDK installation required**.
             *(Versão pronta para executar — não precisa instalar Godot nem .NET SDK.)*
 
+            ### What's Changed / Novidades nesta versão
+            - **Headgear `/visor` support (`gimmickparameter.gmp` + `extra_met.est`):** smooth animated opening/closing for 226 articulated visors/goggles/helmets (e.g. *Alexandrian Visor*, *Machinist's Goggles*, *Hood of the Black Griffin*, *Bozjan Goggles*) and glow toggling for 41 emissive visors (e.g. *Late Allagan Mask*, *Scaevan Headgear*), plus `[Visor]` badges in Head item search.
+            - **Fixed mask/visor animation in emotes:** extra headgear bones (`j_ex_met_va/vb/vc`, `j_ex_met_a/b/c`, `n_ear_*`) now merge directly from `skl_cYYYYmXXXX.sklb` under `j_kao` and fall back to head/chest/pelvis properly so masks animate seamlessly with the body during emotes.
+            - **Hair hiding & compression under hats (`HeadHideScalp`):** hats like *Aetherial Hunting Hat*, *Straw Hat*, *Cavalier's Hat*, *Survival Hat*, berets, and caps now cleanly hide upper scalp hair (`atr_kam`) and apply `shp_hib` so hair no longer pokes through hats.
+            - **Miqo'te ear flaps & racial ears/horns under helmets:** full 64-bit `equipmentparameter.eqp` support hiding Miqo'te inner/outer ear flaps (`atr_top` on Face & Hair), Human/Elezen/Lalafell ears (`atr_mim`), Au Ra horns (`atr_hrn`), and Viera ears (`Ear`) when required by helmets/hoods.
+            - **Racial tail-hole variants & IMC `AttributeMask`:** pants and tops now properly switch `atr_tls` / `atr_tlh` for tailed vs non-tailed races, hide tails on bulky robes (`BodyShowTail`/`LegsShowTail`), and filter overlapping `.imc` variant parts (`atr_mv/tv/gv/dv/sv_a..j`).
+            - **Multilingual READMEs (EN / PT-BR / JA)** and **PolyForm Noncommercial 1.0.0** license bundled in the package.
+
             ### Quick Start / Como usar
             1. Download `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` and extract it to any folder.
             2. Run `XivCharViewer.exe`.
             3. The app auto-detects your local **Final Fantasy XIV** installation (or click **Pasta do Jogo** to pick it manually).
 
-            > **Windows SmartScreen Notice:** Because this free non-commercial executable does not carry a paid commercial code-signing certificate, Windows may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway**. Official releases are built automatically via GitHub Actions directly from source and include `SHA256SUMS.txt`.
+            > **Windows SmartScreen Notice:** Because this free executable does not carry a paid commercial code-signing certificate, Windows may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway**. Official releases are built automatically via GitHub Actions directly from source and include `SHA256SUMS.txt`.
 
-            > **Read-Only & Non-Commercial:** Contains zero Square Enix assets and never modifies your FFXIV folder. Licensed under **PolyForm Noncommercial License 1.0.0** (free for personal/non-commercial use; commercial use/resale prohibited).
+            > **Read-Only:** Contains zero Square Enix assets and never modifies your FFXIV folder.

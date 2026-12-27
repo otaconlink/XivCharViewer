@@ -45,7 +45,7 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
 - Searchable catalog of thousands of equippable items (**Head, Body, Hands, Legs, Feet**) with automatic race/gender restriction filtering (`EquipRaceCategory`).
 - **125 official dyes (`Stain`)** with full **2-channel dye support** (`Dye 1` and `Dye 2`).
 - Supports legacy (`characterlegacy.shpk`), Dawntrail (`character.shpk` 64-byte ColorSet with native `Roughness` and `Metalness`), and sheer fabric (`characterstockings.shpk`) shaders.
-- **Automatic anti-clipping (`equipmentparameter.eqp`):** hides overlapping geometry between pants/boots, sleeves/gloves, and hair/hats.
+- **Automatic anti-clipping, racial variants & `/visor`:** full 64-bit `equipmentparameter.eqp` support (pants/boots, sleeves/gloves, hair crown `atr_kam` + `shp_hib` under hats, Miqo'te/Elezen/Au Ra/Viera ears & horns, racial tail holes `atr_tls`/`atr_tlh`), `.imc` variant masks, and animated/glow headgear **`/visor`** toggle via `gimmickparameter.gmp` & `extra_met.est`.
 
 ### Emotes, Facial Expressions & Pose Editor
 - Pure C# **Havok Tagfile v3** reader (`.sklb` and `.pap`) merging the body skeleton (`b0001`) with racial facial skeletons (`fXXXX`, ~184 bones).

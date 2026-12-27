@@ -56,32 +56,56 @@ public sealed class ModelDecoder
         var basePaths = PathResolver.ResolveCharacterModelPaths(_data, state);
         var parts = new List<DecodedPart>(8);
 
-        // Compute EQP anti-clipping hidden attribute sets for Legs (vs Boots), Body (vs Gloves), and Hair (vs Head)
-        var hiddenLegAttrs = _eqp.GetHiddenAttributesForLegs(state);
-        var hiddenBodyAttrs = _eqp.GetHiddenAttributesForBody(state);
+        // Determine whole-slot visibility from EQP (e.g. hooded cowls hiding Head, robes hiding Tail/Legs, helmets hiding Hair/Viera Ears)
+        bool tailVisible = PathResolver.HasTail(state.Clan) && !_eqp.DoesEquipmentHideTail(state);
         bool hideFullHair = _eqp.DoesHeadHideHair(state);
+        bool hideVieraEars = _eqp.DoesHeadHideVieraEars(state);
+        bool hideHeadSlot = _eqp.DoesBodyHideHead(state);
+        bool hideHandsSlot = _eqp.DoesBodyHideHands(state);
+        bool hideLegsSlot = _eqp.DoesBodyHideLegs(state);
+        bool hideFeetSlot = _eqp.DoesLegsHideFeet(state);
+
+        // Compute EQP anti-clipping + racial tail-hole hidden attribute sets
+        var hiddenHeadAttrs = _eqp.GetHiddenAttributesForHead(state, tailVisible);
+        var hiddenBodyAttrs = _eqp.GetHiddenAttributesForBody(state, tailVisible);
+        var hiddenHandsAttrs = _eqp.GetHiddenAttributesForHands(state);
+        var hiddenLegAttrs = _eqp.GetHiddenAttributesForLegs(state, tailVisible);
+        var hiddenFeetAttrs = _eqp.GetHiddenAttributesForFeet(state);
         var hiddenHairAttrs = _eqp.GetHiddenAttributesForHair(state);
+        var activeHairShapes = _eqp.GetActiveShapesForHair(state);
 
         // Build active Face Shape Keys (Jaw, Eye Shape, Iris Size, Eyebrows, Nose, Mouth)
         var faceShapes = BuildActiveFaceShapes(state);
-        // Hide disabled Facial Feature submeshes (atr_fv_a..atr_fv_g)
+        // Hide disabled Facial Feature submeshes (atr_fv_a..g) + helmet-hidden ears/horns (Miqo'te atr_top, Human atr_mim, Au Ra atr_hrn)
         var hiddenFaceAttrs = BuildHiddenFaceFeatureAttributes(state);
+        foreach (var a in _eqp.GetHiddenAttributesForFace(state))
+            hiddenFaceAttrs.Add(a);
 
         // 1. Non-equipment parts (Face, Hair, Tail, Ear)
         foreach (var slotName in new[] { "Face", "Hair", "Tail", "Ear" })
         {
             if (slotName == "Hair" && hideFullHair)
                 continue;
+            if (slotName == "Tail" && !tailVisible)
+                continue;
+            if (slotName == "Ear" && hideVieraEars)
+                continue;
 
             if (!basePaths.TryGetValue(slotName, out var path))
                 continue;
 
-            IReadOnlySet<string>? attrsToHide = slotName == "Hair"
-                ? hiddenHairAttrs
-                : slotName == "Face"
-                    ? hiddenFaceAttrs
-                    : null;
-            IReadOnlySet<string>? shapesToApply = slotName == "Face" ? faceShapes : null;
+            IReadOnlySet<string>? attrsToHide = slotName switch
+            {
+                "Hair" => hiddenHairAttrs,
+                "Face" => hiddenFaceAttrs,
+                _ => null
+            };
+            IReadOnlySet<string>? shapesToApply = slotName switch
+            {
+                "Face" => faceShapes,
+                "Hair" => activeHairShapes,
+                _ => null
+            };
             var decoded = DecodePart(slotName, path, targetRace, targetBodyId, hiddenAttributes: attrsToHide, activeShapes: shapesToApply);
             if (decoded is not null && decoded.Meshes.Count > 0)
                 parts.Add(decoded);
@@ -90,12 +114,22 @@ public sealed class ModelDecoder
         // 2. Equipment slots (Head, Body, Hands, Legs, Feet) — fall back to smallclothes e0000 when unequipped
         foreach (EquipmentSlot eqSlot in Enum.GetValues<EquipmentSlot>())
         {
-            IReadOnlySet<string>? hiddenAttrs = eqSlot switch
+            if (eqSlot == EquipmentSlot.Head && hideHeadSlot) continue;
+            if (eqSlot == EquipmentSlot.Hands && hideHandsSlot) continue;
+            if (eqSlot == EquipmentSlot.Legs && hideLegsSlot) continue;
+            if (eqSlot == EquipmentSlot.Feet && hideFeetSlot) continue;
+
+            var baseHiddenAttrs = eqSlot switch
             {
-                EquipmentSlot.Legs => hiddenLegAttrs,
+                EquipmentSlot.Head => hiddenHeadAttrs,
                 EquipmentSlot.Body => hiddenBodyAttrs,
-                _ => null
+                EquipmentSlot.Hands => hiddenHandsAttrs,
+                EquipmentSlot.Legs => hiddenLegAttrs,
+                EquipmentSlot.Feet => hiddenFeetAttrs,
+                _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             };
+
+            var activeEqShapes = _eqp.GetActiveShapesForEquipment(state, eqSlot);
 
             state.Equipment.TryGetValue(eqSlot, out var eqState);
             var item = eqState?.Item;
@@ -105,10 +139,17 @@ public sealed class ModelDecoder
                 var eqPath = PathResolver.ResolveEquipmentModelPath(_data, targetRace, item.ModelId, eqSlot);
                 if (eqPath is not null)
                 {
-                    int matVariant = equipmentCatalog?.ResolveMaterialVariant(item.ModelId, eqSlot, item.VariantId)
-                        ?? Math.Max(1, (int)item.VariantId);
+                    var (matVariant, imcAttrMask) = equipmentCatalog is not null
+                        ? equipmentCatalog.ResolveVariantInfo(item.ModelId, eqSlot, item.VariantId)
+                        : (Math.Max(1, (int)item.VariantId), (ushort)0x03FF);
 
-                    var decoded = DecodePart($"Gear_{eqSlot}", eqPath, targetRace, targetBodyId, matVariant, eqSlot, hiddenAttrs);
+                    // Merge IMC variant attribute visibility (atr_mv/tv/gv/dv/sv_a..j) with EQP & racial tail attributes
+                    var hiddenAttrs = new HashSet<string>(baseHiddenAttrs, StringComparer.OrdinalIgnoreCase);
+                    AddImcHiddenAttributes(hiddenAttrs, eqSlot, imcAttrMask);
+
+                    var decoded = DecodePart(
+                        $"Gear_{eqSlot}", eqPath, targetRace, targetBodyId,
+                        matVariant, eqSlot, hiddenAttrs, activeEqShapes);
                     if (decoded is not null && decoded.Meshes.Count > 0)
                     {
                         if (equipmentCatalog is not null)
@@ -128,7 +169,7 @@ public sealed class ModelDecoder
                 string smallclothesKey = $"Body_{eqSlot.ToModelSuffix()}";
                 if (basePaths.TryGetValue(smallclothesKey, out var scPath))
                 {
-                    var decoded = DecodePart(smallclothesKey, scPath, targetRace, targetBodyId, hiddenAttributes: hiddenAttrs);
+                    var decoded = DecodePart(smallclothesKey, scPath, targetRace, targetBodyId, hiddenAttributes: baseHiddenAttrs, activeShapes: activeEqShapes);
                     if (decoded is not null && decoded.Meshes.Count > 0)
                         parts.Add(decoded);
                 }
@@ -136,6 +177,27 @@ public sealed class ModelDecoder
         }
 
         return parts;
+    }
+
+    private static void AddImcHiddenAttributes(HashSet<string> hidden, EquipmentSlot slot, ushort attrMask)
+    {
+        string prefix = slot switch
+        {
+            EquipmentSlot.Head => "atr_mv_",
+            EquipmentSlot.Body => "atr_tv_",
+            EquipmentSlot.Hands => "atr_gv_",
+            EquipmentSlot.Legs => "atr_dv_",
+            EquipmentSlot.Feet => "atr_sv_",
+            _ => string.Empty
+        };
+        if (string.IsNullOrEmpty(prefix))
+            return;
+
+        for (int i = 0; i < 10; i++)
+        {
+            if (((attrMask >> i) & 1) == 0)
+                hidden.Add(prefix + (char)('a' + i));
+        }
     }
 
     private static HashSet<string> BuildActiveFaceShapes(CharacterState state)

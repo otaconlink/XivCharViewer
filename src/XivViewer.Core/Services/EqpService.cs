@@ -4,12 +4,67 @@ using XivViewer.Core.Models;
 namespace XivViewer.Core.Services;
 
 /// <summary>
-/// Reads FFXIV's chara/xls/equipmentparameter/equipmentparameter.eqp (Read-Only)
-/// to determine which body/pants/sleeve/hair submesh attributes (atr_sne, atr_hiz, atr_ude, atr_hij, etc.)
-/// should be hidden by overlapping boots, gloves, and helmets to prevent clipping.
+/// Reads FFXIV's chara/xls/equipmentparameter/equipmentparameter.eqp (Read-Only) using the full 64-bit EqpEntry bit layout
+/// to control overlapping anti-clipping attributes (atr_sne, atr_hiz, atr_ude, atr_hij, atr_kod, atr_nek, atr_arm, atr_leg, atr_lpd),
+/// racial tail variants (atr_tlh / atr_tls &amp; Tail slot visibility), hair/scalp compression (shp_hib / atr_kam),
+/// and racial ears/horns under hats &amp; helmets (Miqo'te atr_top ear flaps, Human/Elezen/Lalafell atr_mim, Au Ra atr_hrn, Viera Ear).
 /// </summary>
 public sealed class EqpService
 {
+    [Flags]
+    public enum EqpFlags : ulong
+    {
+        None = 0UL,
+
+        // Bytes 0-1: Body
+        BodyEnabled              = 0x00_01UL,
+        BodyHideWaist            = 0x00_02UL,
+        BodyHideThighs           = 0x00_04UL,
+        BodyHideGlovesS          = 0x00_08UL,
+        BodyHideGloveCuffs       = 0x00_10UL,
+        BodyHideGlovesM          = 0x00_20UL,
+        BodyHideGlovesL          = 0x00_40UL,
+        BodyHideGorget           = 0x00_80UL,
+        BodyShowLeg              = 0x01_00UL,
+        BodyShowHand             = 0x02_00UL,
+        BodyShowHead             = 0x04_00UL,
+        BodyShowNecklace         = 0x08_00UL,
+        BodyShowBracelet         = 0x10_00UL,
+        BodyShowTail             = 0x20_00UL,
+
+        // Byte 2: Legs
+        LegsEnabled              = 0x01UL << 16,
+        LegsHideKneePads         = 0x02UL << 16,
+        LegsHideBootsS           = 0x04UL << 16,
+        LegsHideBootsM           = 0x08UL << 16,
+        LegsShowFoot             = 0x20UL << 16,
+        LegsShowTail             = 0x40UL << 16,
+
+        // Byte 3: Hands
+        HandsEnabled             = 0x01UL << 24,
+        HandsHideElbow           = 0x02UL << 24,
+        HandsHideForearm         = 0x04UL << 24,
+
+        // Byte 4: Feet
+        FeetEnabled              = 0x01UL << 32,
+        FeetHideKnee             = 0x02UL << 32,
+        FeetHideCalf             = 0x04UL << 32,
+        FeetHideAnkle            = 0x08UL << 32,
+
+        // Bytes 5-7: Head
+        HeadEnabled              = 0x00_00_01UL << 40,
+        HeadHideScalp            = 0x00_00_02UL << 40,
+        HeadHideHair             = 0x00_00_04UL << 40,
+        HeadShowHairOverride     = 0x00_00_08UL << 40,
+        HeadHideNeck             = 0x00_00_10UL << 40,
+        HeadShowEarHuman         = 0x00_04_00UL << 40,
+        HeadShowEarMiqote        = 0x00_08_00UL << 40,
+        HeadShowEarAuRa          = 0x00_10_00UL << 40,
+        HeadShowEarViera         = 0x00_20_00UL << 40,
+        HeadShowHrothgarHat      = 0x01_00_00UL << 40,
+        HeadShowVieraHat         = 0x02_00_00UL << 40,
+    }
+
     private readonly byte[] _eqpData;
     private readonly ulong _blockMask;
 
@@ -43,99 +98,331 @@ public sealed class EqpService
             : 0UL;
     }
 
-    /// <summary>
-    /// Computes which submesh attribute names (e.g. atr_sne, atr_hiz) should be hidden on the Pants (Legs) slot
-    /// based on the currently equipped Boots (Feet).
-    /// </summary>
-    public HashSet<string> GetHiddenAttributesForLegs(CharacterState state)
+    public EqpFlags GetSlotEntry(CharacterState state, EquipmentSlot slot)
     {
-        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        if (state.Equipment.TryGetValue(EquipmentSlot.Feet, out var feetState) && feetState.Item is not null)
+        if (state.Equipment.TryGetValue(slot, out var eqState) &&
+            eqState.Item is not null &&
+            eqState.Item.CanBeEquippedBy(state.Clan, state.Gender))
         {
-            ulong eqp = GetRawEntry(feetState.Item.ModelId);
-            byte feetByte = (byte)((eqp >> 32) & 0xFF); // Byte 4 = Feet flags
-
-            // Bit 2 (0x04): tall/mid boots hide lower leg / shin (atr_sne)
-            if ((feetByte & 0x04) != 0)
-                hidden.Add("atr_sne");
-
-            // Bits 1+2 (0x06): knee/thigh-high boots also hide knee / lower thigh (atr_hiz)
-            if ((feetByte & 0x06) == 0x06)
-                hidden.Add("atr_hiz");
+            return (EqpFlags)GetRawEntry(eqState.Item.ModelId);
         }
+        return EqpFlags.None;
+    }
 
-        return hidden;
+    public bool DoesBodyHideHead(CharacterState state)
+    {
+        var body = GetSlotEntry(state, EquipmentSlot.Body);
+        return body.HasFlag(EqpFlags.BodyEnabled) && !body.HasFlag(EqpFlags.BodyShowHead);
+    }
+
+    public bool DoesBodyHideHands(CharacterState state)
+    {
+        var body = GetSlotEntry(state, EquipmentSlot.Body);
+        return body.HasFlag(EqpFlags.BodyEnabled) && !body.HasFlag(EqpFlags.BodyShowHand);
+    }
+
+    public bool DoesBodyHideLegs(CharacterState state)
+    {
+        var body = GetSlotEntry(state, EquipmentSlot.Body);
+        return body.HasFlag(EqpFlags.BodyEnabled) && !body.HasFlag(EqpFlags.BodyShowLeg);
+    }
+
+    public bool DoesLegsHideFeet(CharacterState state)
+    {
+        if (DoesBodyHideLegs(state))
+            return false;
+
+        var legs = GetSlotEntry(state, EquipmentSlot.Legs);
+        return legs.HasFlag(EqpFlags.LegsEnabled) && !legs.HasFlag(EqpFlags.LegsShowFoot);
     }
 
     /// <summary>
-    /// Computes which submesh attribute names (e.g. atr_ude, atr_hij) should be hidden on the Top (Body) slot
-    /// based on the currently equipped Gloves (Hands).
-    /// Verified against FFXIV EQP Byte 3:
-    ///   bit 0 (0x01) = HandsEnabled
-    ///   bit 3 (0x08) = Hide Forearm (atr_ude)
-    ///   bit 2 (0x04) = Hide Elbow (atr_hij)
+    /// Returns true if equipped Body or Legs gear hides the character's Tail (e.g. bulky robes/costumes).
     /// </summary>
-    public HashSet<string> GetHiddenAttributesForBody(CharacterState state)
+    public bool DoesEquipmentHideTail(CharacterState state)
     {
-        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var body = GetSlotEntry(state, EquipmentSlot.Body);
+        if (body.HasFlag(EqpFlags.BodyEnabled) && !body.HasFlag(EqpFlags.BodyShowTail))
+            return true;
 
-        if (state.Equipment.TryGetValue(EquipmentSlot.Hands, out var handsState) && handsState.Item is not null)
+        if (!DoesBodyHideLegs(state))
         {
-            ulong eqp = GetRawEntry(handsState.Item.ModelId);
-            byte handsByte = (byte)((eqp >> 24) & 0xFF); // Byte 3 = Hands flags
-
-            if ((handsByte & 0x01) != 0)
-            {
-                if ((handsByte & 0x08) != 0)
-                    hidden.Add("atr_ude");
-
-                if ((handsByte & 0x04) != 0)
-                    hidden.Add("atr_hij");
-            }
+            var legs = GetSlotEntry(state, EquipmentSlot.Legs);
+            if (legs.HasFlag(EqpFlags.LegsEnabled) && !legs.HasFlag(EqpFlags.LegsShowTail))
+                return true;
         }
 
-        return hidden;
+        return false;
     }
 
     /// <summary>
-    /// Returns true if the currently equipped Head item (full helmet / hood) hides the character's entire hair mesh.
+    /// Effective Head EQP flags: uses Body's built-in hood flags when Body hides Head (e.g. Cowls),
+    /// otherwise uses the equipped Head item's flags.
+    /// </summary>
+    private EqpFlags GetEffectiveHeadEntry(CharacterState state)
+    {
+        if (DoesBodyHideHead(state))
+            return GetSlotEntry(state, EquipmentSlot.Body);
+
+        return GetSlotEntry(state, EquipmentSlot.Head);
+    }
+
+    /// <summary>
+    /// Returns true if the equipped Head item (or hooded Body cowl) hides the entire Hair mesh.
     /// </summary>
     public bool DoesHeadHideHair(CharacterState state)
     {
-        if (!state.Equipment.TryGetValue(EquipmentSlot.Head, out var headState) || headState.Item is null)
+        var head = GetEffectiveHeadEntry(state);
+        if (!head.HasFlag(EqpFlags.HeadEnabled))
             return false;
 
-        ulong eqp = GetRawEntry(headState.Item.ModelId);
-        byte headByte = (byte)((eqp >> 40) & 0xFF); // Byte 5 = Head visibility flags
-
-        // Bit 7 (0x80): 1 = Show Hair, 0 = Hide Hair (full closed helmets like Iron Celata)
-        return headByte != 0 && (headByte & 0x80) == 0;
+        return head.HasFlag(EqpFlags.HeadHideHair) && !head.HasFlag(EqpFlags.HeadShowHairOverride);
     }
 
     /// <summary>
-    /// Returns hair submesh attributes to hide when wearing open hats/caps (e.g. atr_tv_*).
+    /// Returns true if the equipped Head item (or hooded Body cowl) hides Viera separate Ear (zear) meshes.
+    /// </summary>
+    public bool DoesHeadHideVieraEars(CharacterState state)
+    {
+        var head = GetEffectiveHeadEntry(state);
+        if (!head.HasFlag(EqpFlags.HeadEnabled))
+            return false;
+
+        return !head.HasFlag(EqpFlags.HeadShowEarViera);
+    }
+
+    /// <summary>
+    /// Returns active hair shape keys (e.g. shp_hib to flatten hair crown cleanly beneath hats/hoods).
+    /// </summary>
+    public HashSet<string> GetActiveShapesForHair(CharacterState state)
+    {
+        var shapes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var head = GetEffectiveHeadEntry(state);
+        if (!head.HasFlag(EqpFlags.HeadEnabled))
+            return shapes;
+
+        if (head.HasFlag(EqpFlags.HeadHideScalp) || (head.HasFlag(EqpFlags.HeadHideHair) && head.HasFlag(EqpFlags.HeadShowHairOverride)))
+            shapes.Add("shp_hib");
+
+        return shapes;
+    }
+
+    /// <summary>
+    /// Returns Hair submesh attributes to hide under hats/hoods:
+    /// - atr_kam when HeadHideScalp is set (hides upper hair crown beneath hats while keeping bangs/sides!)
+    ///   or when HeadHideHair + HeadShowHairOverride leaves only bangs visible inside hoods
+    /// - atr_top on Miqo'te (and Hrothgar) when HeadShowEarMiqote == 0 (hides outer furry ear geometry)
     /// </summary>
     public HashSet<string> GetHiddenAttributesForHair(CharacterState state)
     {
         var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!state.Equipment.TryGetValue(EquipmentSlot.Head, out var headState) || headState.Item is null)
+        var head = GetEffectiveHeadEntry(state);
+        if (!head.HasFlag(EqpFlags.HeadEnabled))
             return hidden;
 
-        ulong eqp = GetRawEntry(headState.Item.ModelId);
-        byte headByte = (byte)((eqp >> 40) & 0xFF);
+        if (head.HasFlag(EqpFlags.HeadHideScalp) || (head.HasFlag(EqpFlags.HeadHideHair) && head.HasFlag(EqpFlags.HeadShowHairOverride)))
+            hidden.Add("atr_kam");
 
-        // Bit 6 (0x40): 0 = Hide crown/top hair pieces under hats
-        if (headByte != 0 && (headByte & 0x40) == 0)
+        if (IsMiqoteOrHrothgar(state.Clan) && !head.HasFlag(EqpFlags.HeadShowEarMiqote))
+            hidden.Add("atr_top");
+
+        return hidden;
+    }
+
+    /// <summary>
+    /// Returns Face submesh attributes to hide under hats/helmets:
+    /// - atr_top on Miqo'te / Hrothgar when HeadShowEarMiqote == 0 (hides inner skin ear flaps!)
+    /// - atr_mim on Hyur / Elezen / Lalafell / Roegadyn when HeadShowEarHuman == 0
+    /// - atr_hrn on Au Ra when HeadShowEarAuRa == 0
+    /// </summary>
+    public HashSet<string> GetHiddenAttributesForFace(CharacterState state)
+    {
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var head = GetEffectiveHeadEntry(state);
+        if (!head.HasFlag(EqpFlags.HeadEnabled))
+            return hidden;
+
+        if (IsMiqoteOrHrothgar(state.Clan))
         {
-            hidden.Add("atr_tv_a");
-            hidden.Add("atr_tv_b");
-            hidden.Add("atr_tv_c");
-            hidden.Add("atr_tv_d");
-            hidden.Add("atr_tv_e");
-            hidden.Add("atr_tv_f");
+            if (!head.HasFlag(EqpFlags.HeadShowEarMiqote))
+                hidden.Add("atr_top");
+        }
+        else if (IsAuRa(state.Clan))
+        {
+            if (!head.HasFlag(EqpFlags.HeadShowEarAuRa))
+                hidden.Add("atr_hrn");
+        }
+        else if (!PathResolver.HasVieraEars(state.Clan))
+        {
+            if (!head.HasFlag(EqpFlags.HeadShowEarHuman))
+                hidden.Add("atr_mim");
         }
 
         return hidden;
     }
+
+    /// <summary>
+    /// Computes hidden submesh attributes for the Legs (Pants) slot from Feet/Body EQP and racial tail visibility.
+    /// </summary>
+    public HashSet<string> GetHiddenAttributesForLegs(CharacterState state, bool tailVisible)
+    {
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!DoesLegsHideFeet(state))
+        {
+            var feet = GetSlotEntry(state, EquipmentSlot.Feet);
+            if (feet.HasFlag(EqpFlags.FeetEnabled))
+            {
+                if (feet.HasFlag(EqpFlags.FeetHideCalf))
+                    hidden.Add("atr_sne");
+                if (feet.HasFlag(EqpFlags.FeetHideKnee))
+                    hidden.Add("atr_hiz");
+            }
+        }
+
+        var body = GetSlotEntry(state, EquipmentSlot.Body);
+        if (body.HasFlag(EqpFlags.BodyEnabled))
+        {
+            if (body.HasFlag(EqpFlags.BodyHideWaist))
+                hidden.Add("atr_kod");
+            if (body.HasFlag(EqpFlags.BodyHideThighs))
+                hidden.Add("atr_hiz");
+        }
+
+        ApplyTailVariantAttributes(hidden, tailVisible);
+        return hidden;
+    }
+
+    /// <summary>
+    /// Computes hidden submesh attributes for the Body (Top) slot from Hands/Head EQP and racial tail visibility.
+    /// </summary>
+    public HashSet<string> GetHiddenAttributesForBody(CharacterState state, bool tailVisible)
+    {
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!DoesBodyHideHands(state))
+        {
+            var hands = GetSlotEntry(state, EquipmentSlot.Hands);
+            if (hands.HasFlag(EqpFlags.HandsEnabled))
+            {
+                if (hands.HasFlag(EqpFlags.HandsHideForearm))
+                    hidden.Add("atr_ude");
+                if (hands.HasFlag(EqpFlags.HandsHideElbow))
+                    hidden.Add("atr_hij");
+            }
+        }
+
+        var head = GetEffectiveHeadEntry(state);
+        if (head.HasFlag(EqpFlags.HeadEnabled) && head.HasFlag(EqpFlags.HeadHideNeck))
+            hidden.Add("atr_nek");
+
+        ApplyTailVariantAttributes(hidden, tailVisible);
+        return hidden;
+    }
+
+    public HashSet<string> GetHiddenAttributesForHands(CharacterState state)
+    {
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var body = GetSlotEntry(state, EquipmentSlot.Body);
+        if (body.HasFlag(EqpFlags.BodyEnabled) && body.HasFlag(EqpFlags.BodyHideGloveCuffs))
+            hidden.Add("atr_arm");
+        return hidden;
+    }
+
+    public HashSet<string> GetHiddenAttributesForFeet(CharacterState state)
+    {
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!DoesBodyHideLegs(state))
+        {
+            var legs = GetSlotEntry(state, EquipmentSlot.Legs);
+            if (legs.HasFlag(EqpFlags.LegsEnabled))
+            {
+                if (legs.HasFlag(EqpFlags.LegsHideKneePads))
+                    hidden.Add("atr_lpd");
+                if (legs.HasFlag(EqpFlags.LegsHideBootsS) || legs.HasFlag(EqpFlags.LegsHideBootsM))
+                    hidden.Add("atr_leg");
+            }
+        }
+        return hidden;
+    }
+
+    public HashSet<string> GetHiddenAttributesForHead(CharacterState state, bool tailVisible)
+    {
+        var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ApplyTailVariantAttributes(hidden, tailVisible);
+        return hidden;
+    }
+
+    /// <summary>
+    /// Computes active overlapping-gear morph target shapes (e.g. tucking sleeves into gloves or pants into boots).
+    /// </summary>
+    public HashSet<string> GetActiveShapesForEquipment(CharacterState state, EquipmentSlot slot)
+    {
+        var shapes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        switch (slot)
+        {
+            case EquipmentSlot.Body:
+                if (!DoesBodyHideHands(state))
+                {
+                    var hands = GetSlotEntry(state, EquipmentSlot.Hands);
+                    if (hands.HasFlag(EqpFlags.HandsEnabled))
+                    {
+                        if (hands.HasFlag(EqpFlags.HandsHideForearm)) shapes.Add("shp_ude");
+                        if (hands.HasFlag(EqpFlags.HandsHideElbow)) shapes.Add("shp_hij");
+                    }
+                }
+                var head = GetEffectiveHeadEntry(state);
+                if (head.HasFlag(EqpFlags.HeadEnabled) && head.HasFlag(EqpFlags.HeadHideNeck))
+                    shapes.Add("shp_nek");
+                break;
+
+            case EquipmentSlot.Legs:
+                if (!DoesLegsHideFeet(state))
+                {
+                    var feet = GetSlotEntry(state, EquipmentSlot.Feet);
+                    if (feet.HasFlag(EqpFlags.FeetEnabled))
+                    {
+                        if (feet.HasFlag(EqpFlags.FeetHideCalf)) shapes.Add("shp_sne");
+                        if (feet.HasFlag(EqpFlags.FeetHideKnee)) shapes.Add("shp_hiz");
+                    }
+                }
+                break;
+
+            case EquipmentSlot.Hands:
+                var bodyForHands = GetSlotEntry(state, EquipmentSlot.Body);
+                if (bodyForHands.HasFlag(EqpFlags.BodyEnabled) && bodyForHands.HasFlag(EqpFlags.BodyHideGloveCuffs))
+                    shapes.Add("shp_arm");
+                break;
+
+            case EquipmentSlot.Feet:
+                if (!DoesBodyHideLegs(state))
+                {
+                    var legsForFeet = GetSlotEntry(state, EquipmentSlot.Legs);
+                    if (legsForFeet.HasFlag(EqpFlags.LegsEnabled) &&
+                        (legsForFeet.HasFlag(EqpFlags.LegsHideBootsS) || legsForFeet.HasFlag(EqpFlags.LegsHideBootsM)))
+                        shapes.Add("shp_leg");
+                }
+                break;
+        }
+        return shapes;
+    }
+
+    /// <summary>
+    /// FFXIV racial tail-hole switching on Pants/Tops:
+    /// - atr_tls (Tail Show): visible ONLY when the character has a visible tail (tail-hole rim / cutaway)
+    /// - atr_tlh (Tail Hide): visible ONLY when the character has NO visible tail (solid cover over tail hole)
+    /// </summary>
+    private static void ApplyTailVariantAttributes(HashSet<string> hidden, bool tailVisible)
+    {
+        if (tailVisible)
+            hidden.Add("atr_tlh");
+        else
+            hidden.Add("atr_tls");
+    }
+
+    private static bool IsMiqoteOrHrothgar(XivClan clan) => clan is
+        XivClan.SeekerOfTheSun or XivClan.KeeperOfTheMoon or
+        XivClan.Helions or XivClan.TheLost;
+
+    private static bool IsAuRa(XivClan clan) => clan is XivClan.Raen or XivClan.Xaela;
 }

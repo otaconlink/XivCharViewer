@@ -45,7 +45,7 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 - Catálogo pesquisável com milhares de peças equipáveis (**Cabeça, Tronco, Mãos, Pernas e Pés**) e filtro automático de restrições por raça e gênero (`EquipRaceCategory`).
 - **125 tinturas oficiais (`Stain`)** com suporte completo a **2 canais de tintura** (`Dye 1` e `Dye 2`).
 - Suporte aos formatos de material clássico (`characterlegacy.shpk`), Dawntrail (`character.shpk` com ColorSet de 64 bytes, `Roughness` e `Metalness` nativos) e tecidos translúcidos (`characterstockings.shpk`).
-- **Recorte automático de sobreposição (`equipmentparameter.eqp`):** evita clipping entre calças e botas, mangas e luvas, e cabelos com chapéus.
+- **Recorte anti-clipping, variantes raciais e `/visor`:** suporte completo aos 64 bits do `equipmentparameter.eqp` (calças/botas, mangas/luvas, ocultação de topo do cabelo `atr_kam` + `shp_hib` sob chapéus, orelhas/chifres de Miqo'te/Elezen/Au Ra/Viera, buraco de cauda racial `atr_tls`/`atr_tlh`), máscaras `.imc` e alternância de **`/visor`** animado/brilho via `gimmickparameter.gmp` e `extra_met.est`.
 
 ### Emotes, Expressões Faciais e Editor de Poses
 - Leitor puro em C# de arquivos **Havok Tagfile v3** (`.sklb` e `.pap`) com fusão do esqueleto corporal (`b0001`) + esqueleto facial racial (`fXXXX`, ~184 ossos).

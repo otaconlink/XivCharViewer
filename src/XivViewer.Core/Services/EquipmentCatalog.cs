@@ -119,12 +119,13 @@ public sealed class EquipmentCatalog
     }
 
     /// <summary>
-    /// Resolves an equipment item's IMC MaterialId (v0001, v0002, ...) for its slot and variant.
+    /// Resolves an equipment item's IMC MaterialId (v0001, v0002, ...) and 10-bit AttributeMask
+    /// (controlling atr_mv/tv/gv/dv/sv_a..j submesh visibility) for its slot and variant.
     /// </summary>
-    public int ResolveMaterialVariant(ushort modelId, EquipmentSlot slot, ushort variantId)
+    public (int MaterialVariant, ushort AttributeMask) ResolveVariantInfo(ushort modelId, EquipmentSlot slot, ushort variantId)
     {
         if (modelId == 0)
-            return 1;
+            return (1, 0x03FF);
 
         if (!_imcCache.TryGetValue(modelId, out var imc))
         {
@@ -134,11 +135,12 @@ public sealed class EquipmentCatalog
         }
 
         if (imc is null)
-            return Math.Max(1, (int)variantId);
+            return (Math.Max(1, (int)variantId), 0x03FF);
 
         try
         {
             var part = imc.GetPart(slot.ToImcPartIndex());
+            var def = part.DefaultVariant;
             if (part.Variants is { Length: > 0 })
             {
                 // IMC variants are 1-based in Item.ModelMain (variantId 1 -> index 0)
@@ -146,21 +148,27 @@ public sealed class EquipmentCatalog
                 if (idx >= part.Variants.Length)
                     idx = 0;
 
-                int matId = part.Variants[idx].MaterialId;
-                if (matId > 0)
-                    return matId;
-
-                if (part.DefaultVariant.MaterialId > 0)
-                    return part.DefaultVariant.MaterialId;
+                var entry = part.Variants[idx];
+                bool entryValid = entry.MaterialId > 0 || entry.AttributeMask != 0;
+                int matId = entry.MaterialId > 0
+                    ? entry.MaterialId
+                    : (def.MaterialId > 0 ? def.MaterialId : 1);
+                ushort attrMask = entryValid ? entry.AttributeMask : def.AttributeMask;
+                return (matId, attrMask);
             }
+
+            return (def.MaterialId > 0 ? def.MaterialId : 1, def.AttributeMask != 0 ? def.AttributeMask : (ushort)0x03FF);
         }
         catch
         {
-            // Fall back safely to v0001
+            // Fall back safely to v0001 + all attributes visible
         }
 
-        return 1;
+        return (1, 0x03FF);
     }
+
+    public int ResolveMaterialVariant(ushort modelId, EquipmentSlot slot, ushort variantId)
+        => ResolveVariantInfo(modelId, slot, variantId).MaterialVariant;
 
     private void LoadStains()
     {

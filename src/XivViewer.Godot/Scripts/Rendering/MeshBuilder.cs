@@ -65,14 +65,17 @@ public static class MeshBuilder
         if (skeleton is not null && skeleton.Bones.Count > 0)
         {
             int fallbackHead = Math.Max(0, skeleton.FindBone("j_kao"));
+            int fallbackSpineC = Math.Max(0, skeleton.FindBone("j_sebo_c"));
             int fallbackPelvis = Math.Max(0, skeleton.FindBone("j_kosi"));
             int fallbackRoot = Math.Max(0, skeleton.FindBone("n_hara"));
 
-            int defaultBone = partSlot is "Face" or "Hair" or "Ear"
-                ? fallbackHead
-                : partSlot == "Tail"
-                    ? fallbackPelvis
-                    : fallbackRoot;
+            int defaultBone = partSlot switch
+            {
+                "Face" or "Hair" or "Ear" or "Gear_Head" => fallbackHead,
+                "Gear_Body" or "Body_top" => fallbackSpineC,
+                "Tail" or "Gear_Legs" or "Body_dwn" => fallbackPelvis,
+                _ => fallbackRoot
+            };
 
             var localToSkel = new int[decoded.BoneNames.Length];
             for (int b = 0; b < decoded.BoneNames.Length; b++)
@@ -81,16 +84,12 @@ public static class MeshBuilder
                 int skelIdx = skeleton.FindBone(bName);
                 if (skelIdx < 0)
                 {
-                    if (bName.StartsWith("j_f_", StringComparison.Ordinal) ||
-                        bName.Contains("kami", StringComparison.Ordinal) ||
-                        bName.Contains("mimi", StringComparison.Ordinal) ||
-                        bName.StartsWith("j_ex_h", StringComparison.Ordinal))
-                        skelIdx = fallbackHead;
-                    else if (bName.Contains("sippo", StringComparison.Ordinal))
-                        skelIdx = fallbackPelvis;
-                    else
-                        skelIdx = defaultBone;
+                    string? parentName = XivViewer.Core.Services.PbdDeformer.ResolveExtraBoneParent(bName);
+                    if (parentName is not null)
+                        skelIdx = skeleton.FindBone(parentName);
                 }
+                if (skelIdx < 0)
+                    skelIdx = defaultBone;
                 localToSkel[b] = skelIdx;
             }
 

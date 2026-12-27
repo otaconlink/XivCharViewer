@@ -2,6 +2,7 @@ using System.Text.Json;
 using Godot;
 using XivViewer.Core.Decoders;
 using XivViewer.Core.Models;
+using XivViewer.Core.Services;
 
 namespace XivViewer.Godot.Rendering;
 
@@ -30,6 +31,12 @@ public sealed partial class PoseController : Node
     private static readonly string[] BustBones = ["j_mune_l", "j_mune_r"];
     private static readonly string[] TailEarBones = ["j_sippo_a", "j_mimi_l", "j_mimi_r"];
 
+    // Headgear /visor state & smooth hinge transition (j_ex_met_va/vb/vc local +Z rotation from GMP)
+    private GmpEntry _visorEntry = GmpEntry.Disabled;
+    private float _visorTarget;
+    private float _visorProgress;
+    private const float VisorTransitionDuration = 0.30f;
+
     private float _facialTime;
     private float _blinkTimer;
     private float _nextBlinkInterval = 3.2f;
@@ -48,6 +55,19 @@ public sealed partial class PoseController : Node
     {
         _bustScale = bustScale;
         _tailOrEarScale = Mathf.Clamp(tailOrEarScale, 0.5f, 1.8f);
+        ApplyCurrentPose();
+    }
+
+    /// <summary>
+    /// Toggles /visor state on the currently bound extra head skeleton (j_ex_met_va/vb/vc).
+    /// Animates smoothly over ~0.30s when animate=true, or snaps immediately on character rebuild.
+    /// </summary>
+    public void SetVisorState(bool open, GmpEntry entry, bool animate = true)
+    {
+        _visorEntry = entry;
+        _visorTarget = (open && entry.Enabled) ? 1f : 0f;
+        if (!animate || !entry.HasMechanicalRotation)
+            _visorProgress = _visorTarget;
         ApplyCurrentPose();
     }
 
@@ -227,6 +247,14 @@ public sealed partial class PoseController : Node
             needsApply = true;
         }
 
+        // Smooth /visor hinge transition
+        if (Mathf.Abs(_visorProgress - _visorTarget) > 0.0005f)
+        {
+            float step = dt / VisorTransitionDuration;
+            _visorProgress = Mathf.MoveToward(_visorProgress, _visorTarget, step);
+            needsApply = true;
+        }
+
         if (needsApply)
             ApplyCurrentPose();
     }
@@ -302,6 +330,15 @@ public sealed partial class PoseController : Node
         else if (_isBlinking && _blinkAnim is not null)
         {
             ApplyFacialLayer(_blinkAnim, _blinkPlaybackTime);
+        }
+
+        // 2b. Apply Headgear /visor hinge rotations on j_ex_met_va / vb / vc (local +Z axis per GMP degrees)
+        if (_visorEntry.Enabled && _visorEntry.HasMechanicalRotation && _visorProgress > 0.0001f)
+        {
+            float eased = _visorProgress * _visorProgress * (3f - 2f * _visorProgress);
+            ApplyVisorBoneRotation("j_ex_met_va", _visorEntry.RotationA * eased);
+            ApplyVisorBoneRotation("j_ex_met_vb", _visorEntry.RotationB * eased);
+            ApplyVisorBoneRotation("j_ex_met_vc", _visorEntry.RotationC * eased);
         }
 
         // 3. Overlay Manual Bone Euler Offsets (works on top of Rest Pose, Emotes, AND Facial Expressions!)
@@ -397,6 +434,20 @@ public sealed partial class PoseController : Node
                     _skel3D.SetBonePoseScale(boneIdx, ToGodotVec3(System.Numerics.Vector3.Lerp(track.Scales[f0], track.Scales[f1], t)));
             }
         }
+    }
+
+    private void ApplyVisorBoneRotation(string boneName, float degrees)
+    {
+        if (_skel3D is null || _targetSkel is null || Mathf.Abs(degrees) < 0.01f)
+            return;
+
+        int boneIdx = _targetSkel.FindBone(boneName);
+        if (boneIdx < 0)
+            return;
+
+        var baseRot = _skel3D.GetBonePoseRotation(boneIdx);
+        var hingeRot = new Quaternion(Vector3.Back, Mathf.DegToRad(degrees));
+        _skel3D.SetBonePoseRotation(boneIdx, (baseRot * hingeRot).Normalized());
     }
 
     private static Vector3 ToGodotVec3(System.Numerics.Vector3 v) => new(v.X, v.Y, v.Z);

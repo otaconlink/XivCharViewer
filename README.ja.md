@@ -45,7 +45,7 @@
 - **頭・胴・手・脚・足** の装備カタログを検索でき、種族・性別制限（`EquipRaceCategory`）を自動フィルタリング。
 - **公式カララント 125 色（`Stain`）** および **2 チャンネル染色（`Dye 1` / `Dye 2`）** に完全対応。
 - 従来形式（`characterlegacy.shpk`）、Dawntrail 形式（`character.shpk` の 64 バイト ColorSet・ネイティブ `Roughness` / `Metalness`）、透け素材（`characterstockings.shpk`）に対応。
-- **装備の重なり自動補正（`equipmentparameter.eqp`）:** 脚装備とブーツ、袖と手袋、髪と頭装備の貫通（クリッピング）を自動回避。
+- **装備の重なり補正・種族バリエーション・`/visor` 対応:** `equipmentparameter.eqp`（64 ビット完全対応：帽子下の髪 `atr_kam`＋`shp_hib`、ミコッテ／エレゼン／アウラ／ヴィエラの耳・角、尻尾穴 `atr_tls`/`atr_tlh`）、`.imc` バリアントマスク、および `gimmickparameter.gmp`＋`extra_met.est` による頭装備 **`/visor`** 開閉・発光切替に対応。
 
 ### エモート・表情・ポーズエディター
 - 純 C# 実装の **Havok Tagfile v3** リーダー（`.sklb` / `.pap`）により、体ボーン（`b0001`）と種族別顔ボーン（`fXXXX`、計約 184 ボーン）を統合。

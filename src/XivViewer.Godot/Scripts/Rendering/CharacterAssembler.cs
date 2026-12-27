@@ -1,5 +1,6 @@
 using Godot;
 using XivViewer.Core.Models;
+using XivViewer.Core.Services;
 
 namespace XivViewer.Godot.Rendering;
 
@@ -21,6 +22,7 @@ public sealed class CharacterAssembler
     private readonly Shader? _eyeShader;
     private readonly Shader? _gearShader;
     private readonly Shader? _tattooShader;
+    private readonly List<ShaderMaterial> _headGearMaterials = new();
 
     public CharacterAssembler(Node3D characterRoot)
     {
@@ -43,6 +45,7 @@ public sealed class CharacterAssembler
     {
         foreach (Node child in _characterRoot.GetChildren())
             child.QueueFree();
+        _headGearMaterials.Clear();
 
         _characterRoot.Scale = Vector3.One * Mathf.Clamp(heightScale, 0.70f, 1.35f);
         var facePaintTex = TextureBuilder.CreateTexture(facePaintDecal);
@@ -97,6 +100,8 @@ public sealed class CharacterAssembler
                     continue;
 
                 var mat = BuildMaterial(part, mesh, state, facePaintTex);
+                if (part.EquipmentSlot == EquipmentSlot.Head && mat is ShaderMaterial headSm && headSm.Shader == _gearShader)
+                    _headGearMaterials.Add(headSm);
                 arrayMesh.SurfaceSetMaterial(0, mat);
 
                 string matLower = mesh.MaterialName.ToLowerInvariant();
@@ -139,6 +144,20 @@ public sealed class CharacterAssembler
             : maxY * 0.88f * heightScale;
 
         return new AssembleStats(meshCount, totalVerts, totalTris, maxY * heightScale, faceCenterY, skel3D);
+    }
+
+    /// <summary>
+    /// Updates emissive glow intensity on Head equipment for glow/holographic /visor items
+    /// (e.g. Late Allagan Mask, Scaevan Headgear, Hellfire Mask, Radiant's Visor).
+    /// </summary>
+    public void SetHeadVisorGlow(bool visorOpen, GmpEntry entry)
+    {
+        float scale = (entry.Enabled && !entry.HasMechanicalRotation && visorOpen) ? 0.0f : 1.0f;
+        foreach (var sm in _headGearMaterials)
+        {
+            if (GodotObject.IsInstanceValid(sm))
+                sm.SetShaderParameter("emissive_scale", scale);
+        }
     }
 
     private Material BuildMaterial(DecodedPart part, DecodedMesh mesh, CharacterState state, ImageTexture? facePaintTex)

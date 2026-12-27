@@ -12,6 +12,7 @@ public partial class MainController : Control
 	private CharacterCatalog? _catalog;
 	private CharacterPaletteService? _palettes;
 	private EquipmentCatalog? _equipment;
+	private GmpService? _gmp;
 	private SkeletonDecoder? _skeletonDecoder;
 	private EmoteCatalog? _emotes;
 	private HavokSplineDecoder? _splineDecoder;
@@ -1535,6 +1536,7 @@ public partial class MainController : Control
 
 		_glamourPanel = new GlamourPanel { SizeFlagsHorizontal = SizeFlags.ExpandFill };
 		_glamourPanel.GlamourChanged += () => RebuildCharacter();
+		_glamourPanel.VisorToggled += OnVisorToggled;
 		glamourPad.AddChild(_glamourPanel);
 
 		return glamourScroll;
@@ -1700,6 +1702,7 @@ public partial class MainController : Control
 			_catalog = new CharacterCatalog(_gameData);
 			_palettes = new CharacterPaletteService(_gameData);
 			_equipment = new EquipmentCatalog(_gameData);
+			_gmp = new GmpService(_gameData);
 			_skeletonDecoder = new SkeletonDecoder(_gameData);
 			_emotes = new EmoteCatalog(_gameData);
 			_splineDecoder = new HavokSplineDecoder(_gameData, _skeletonDecoder);
@@ -1727,7 +1730,7 @@ public partial class MainController : Control
 			_facePaintPalette.SetPalette(_palettes.GetFacePaintPalette(dark: _state.FacePaintMode == 2), _state.FacePaintColorIndex);
 			_state.FacePaintColor = _facePaintPalette.SelectedColor;
 
-			_glamourPanel.Initialize(_equipment, _catalog, _state);
+			_glamourPanel.Initialize(_equipment, _catalog, _state, _gmp);
 			_poseEmotePanel.Initialize(_emotes, _catalog, _splineDecoder, _poseController);
 
 			RefreshPresetList();
@@ -1974,12 +1977,21 @@ public partial class MainController : Control
 		try
 		{
 			int raceCode = PathResolver.GetRaceCode(_state.Clan, _state.Gender);
-			var skeleton = _skeletonDecoder?.GetCombinedSkeleton(raceCode, _state.FaceId);
+			var headItem = _state.Equipment.TryGetValue(EquipmentSlot.Head, out var headSlot) ? headSlot.Item : null;
+			string? extraHeadSkelPath = (headItem is not null && _gameData is not null && _gmp is not null && headItem.CanBeEquippedBy(_state.Clan, _state.Gender))
+				? _gmp.ResolveHeadExtraSkeletonPath(_gameData, headItem.ModelId, raceCode)
+				: null;
+			var headVisorGmp = (headItem is not null && _gmp is not null && headItem.CanBeEquippedBy(_state.Clan, _state.Gender))
+				? _gmp.GetVisorEntry(headItem.ModelId)
+				: GmpEntry.Disabled;
+
+			var skeleton = _skeletonDecoder?.GetCombinedSkeleton(raceCode, _state.FaceId, extraHeadSkelPath);
 			var facePaintDecal = _state.FacePaintId > 0 ? _catalog?.DecodeFacePaintDecal(_state.FacePaintId) : null;
 			float heightScale = _palettes?.ComputeHeightScale(_state.Clan, _state.Gender, _state.Height) ?? 1.0f;
 
 			var parts = _modelDecoder.DecodeCharacter(_state, _equipment);
 			var stats = _assembler.Assemble(parts, _state, skeleton, facePaintDecal, heightScale);
+			_assembler.SetHeadVisorGlow(_state.VisorOpen, headVisorGmp);
 
 			if (_skeletonDecoder is not null)
 			{
@@ -1987,6 +1999,7 @@ public partial class MainController : Control
 					? _splineDecoder?.DecodeFacialClip(raceCode, skeleton.FaceSkeletonId, "cfxb_blink1", "Blink")
 					: null;
 				_poseController.BindSkeleton(stats.Skeleton3D, skeleton, _skeletonDecoder, blinkAnim);
+				_poseController.SetVisorState(_state.VisorOpen, headVisorGmp, animate: false);
 				ApplyLiveBodyProportions();
 			}
 			_poseEmotePanel.UpdateSkeleton(skeleton, raceCode);
@@ -2204,6 +2217,17 @@ public partial class MainController : Control
 		btn.AddThemeStyleboxOverride("hover", hover);
 		btn.AddThemeStyleboxOverride("pressed", style);
 		btn.AddThemeStyleboxOverride("hover_pressed", hover);
+	}
+
+	private void OnVisorToggled(bool open)
+	{
+		var headItem = _state.Equipment.TryGetValue(EquipmentSlot.Head, out var headSlot) ? headSlot.Item : null;
+		var gmp = (headItem is not null && _gmp is not null && headItem.CanBeEquippedBy(_state.Clan, _state.Gender))
+			? _gmp.GetVisorEntry(headItem.ModelId)
+			: GmpEntry.Disabled;
+
+		_poseController.SetVisorState(open, gmp, animate: true);
+		_assembler?.SetHeadVisorGlow(open, gmp);
 	}
 
 	private void ApplyLiveBodyProportions()
