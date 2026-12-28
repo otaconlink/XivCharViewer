@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading 'v' (e.g. 0.6.0)"
+        description: "Release version without leading 'v' (e.g. 0.7.0)"
         required: true
-        default: "0.6.0"
+        default: "0.7.0"
 
 permissions:
   contents: write
@@ -122,14 +122,18 @@ jobs:
             *(Versão pronta para executar — não precisa instalar Godot nem .NET SDK.)*
 
             ### What's Changed / Novidades nesta versão
-            - **Dawntrail 7.0+ Facewear / Glasses:** full support for the independent Facewear bonus slot (`Glasses` sheet, 730+ glasses/eyewear) rendered alongside hats and helmets.
-            - **Official FFXIV `.dat` Character Preset Export:** export your customized character back into an official 212-byte `FFXIV_CHARA_XX.dat` preset readable by the in-game Character Creator.
-            - **New `Plugins` tab (Key `4`) — Opt-in Glamourer & Penumbra Integrations** (stacked collapsible cards):
-              - **Glamourer Integration:** auto-detects saved PC `.json` designs to load/save, and imports/exports Glamourer Base64 sharing strings (Customize, Equipment, 2-channel Dyes, Facewear, and `/visor`).
-              - **Penumbra Mods Integration (Read-Only VFS):** reads your local Penumbra `ModDirectory` and imports `.pmp` archives into `%AppData%\XivCharViewer\Mods`. Supports FileVersion 3 & 4 layouts, `Single`, `Multi`, `Imc` (toggle checkboxes), and `Combining` option groups, `PageNames`, priority stacking with per-file conflict detection (`⚡`), meta manipulations (`Atr`, `Shp`, `Eqdp`, `Eqp`, `Imc`), `.mtrl` Sampler CRC32 texture binding, custom mod skeleton bone fallback, and **Changed Items** with 1-click **Equip**.
-            - **Tail & Viera Ear Length Fix:** adjusts only segment length (`n_sippo_b..e` and all 4 Viera ear rigs `j_zer[a-d]_b_l/r`) without changing girth/thickness or shearing during emotes, and no longer affects Miqo'te ears (`j_mimi_l/r`).
-            - **EQP Forearm & Knee Visibility Fix:** corrected `Hands` & `Feet` bitmask polarity so short/invisible items (e.g. *The Emperor's New* set) no longer hide forearms or knees.
-            - **License switched to GNU GPL-3.0 (`GPL-3.0-only`)** for full compatibility with the FFXIV open-source plugin ecosystem.
+            - **Full Xbox Series Controller & Multi-Touch Support:**
+              - Live **Desktop (Mouse/Keyboard) ⇄ Gamepad** mode auto-switching with custom procedural vector Xbox Series button glyphs (`A`, `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `LS`, `RS`, `D-Pad`, `View`, `Menu`).
+              - Navigate the entire UI via D-Pad + `A`/`B` (with hold auto-repeat and hierarchical back) while keeping analog sticks dedicated to camera (`RS` orbit, `LS` pan, `LT`/`RT` zoom).
+              - Native touch gestures (1-finger orbit, 2-finger pinch zoom & pan, touch-friendly photo crop handles).
+            - **In-App 3-Language Localization:** instant UI language selector for **Português (Brasil)**, **English**, and **日本語** (with CJK system font fallback), persisted in `%AppData%\XivCharViewer\settings.json`.
+            - **Major Penumbra Mod Compatibility & UX Overhaul:**
+              - **GPU Hardware BC7 (`0x6432`) & BC5 (`0x6230`) Texture Support + TexTools Mipmap Fix:** eliminates invisible/corrupted community BC7 hair & clothing textures (including files whose headers write out-of-bounds mip offsets while packing contiguous mipmaps).
+              - **Havok Binary Tagfile v5 Skeletons:** supports custom community skeletons (e.g. IVCS / YaS) with safe vanilla `.sklb` fallback.
+              - **Accurate `Eqdp` Slot Bitmasks, `Est`/`Gmp` Manipulations, Chained `FileSwap`, Skin Material Fallback, and Hair Mod 1-Click Apply.**
+              - **Mod Management UX:** displays the local mod storage path (`%AppData%\XivCharViewer\Mods`) with an **Open Folder** button, prevents opening duplicate import dialogs, and adds safe **Uninstall to Recycle Bin** with confirmation.
+            - **Closed Full-Face Helmet Face Hiding (`HeadShowHead`):** hides face and facewear inside closed helmets and dynamically reveals the face when toggling `/visor` open on mechanical-visor helms.
+            - **Authentic Tail Proportions & Idle Physics:** corrected `human.cmp` tail length scaling (`0.60..1.00`), decoded racial `resident/idle.pap` hanging tail curves merged onto emotes, and refined tail fur alpha rendering.
 
             ### Quick Start / Como usar
             1. Download `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` and extract it to any folder.

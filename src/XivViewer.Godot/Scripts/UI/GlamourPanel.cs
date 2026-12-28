@@ -45,6 +45,7 @@ public sealed partial class GlamourPanel : VBoxContainer
     private GridContainer _dyeGrid = null!;
     private EquipmentSlot _activeDyeSlot = EquipmentSlot.Body;
     private int _activeDyeChannel = 1; // 1 or 2
+    private Control? _lastOpenerControl;
 
     private static readonly Dictionary<uint, ImageTexture?> _itemIconCache = new();
 
@@ -83,6 +84,52 @@ public sealed partial class GlamourPanel : VBoxContainer
         RefreshAllSlotCards();
     }
 
+    public bool CloseOpenDrawers()
+    {
+        if (_itemPickerPanel.Visible)
+        {
+            _itemPickerPanel.Visible = false;
+            RefocusLastOpener();
+            return true;
+        }
+        if (_dyePickerPanel.Visible)
+        {
+            _dyePickerPanel.Visible = false;
+            RefocusLastOpener();
+            return true;
+        }
+        return false;
+    }
+
+    private void RefocusLastOpener()
+    {
+        if (InputModeManager.IsGamepad && _lastOpenerControl is not null && IsInstanceValid(_lastOpenerControl) && _lastOpenerControl.IsVisibleInTree())
+            _lastOpenerControl.GrabFocus();
+    }
+
+    private void FocusFirstChildButton(Container container, Control fallback)
+    {
+        if (!InputModeManager.IsGamepad)
+        {
+            fallback.GrabFocus();
+            return;
+        }
+
+        Callable.From(() =>
+        {
+            foreach (Node child in container.GetChildren())
+            {
+                if (child is Button btn && !btn.Disabled && btn.Visible)
+                {
+                    btn.GrabFocus();
+                    return;
+                }
+            }
+            if (IsInstanceValid(fallback))
+                fallback.GrabFocus();
+        }).CallDeferred();
+    }
+
     /// <summary>
     /// Called when the character's Race or Gender changes: automatically unequips any item
     /// locked to another race/gender in FFXIV and refreshes the compatible item list.
@@ -117,20 +164,20 @@ public sealed partial class GlamourPanel : VBoxContainer
         int compatItems = Enum.GetValues<EquipmentSlot>().Sum(s => _equipment.GetCompatibleItemCount(s, _state.Clan, _state.Gender));
         int totalDyes = Math.Max(0, _equipment.GetAllDyes().Count - 1);
         int fwCount = _equipment.GetFacewearCount();
-        _summaryLabel.Text = $"{compatItems:N0} itens • {fwCount} óculos (Facewear) • {totalDyes} tinturas";
+        _summaryLabel.Text = L.F("glam.summary", compatItems, fwCount, totalDyes);
     }
 
     private void BuildUI()
     {
         _summaryLabel = new Label
         {
-            Text = "Carregando catálogo de equipamentos...",
+            Text = L.T("glam.loading"),
             Modulate = new Color(0.65f, 0.85f, 0.72f)
         };
         _summaryLabel.AddThemeFontSizeOverride("font_size", 11);
         AddChild(_summaryLabel);
 
-        var resetAllBtn = new Button { Text = "Limpar Tudo (Roupa Base)" };
+        var resetAllBtn = new Button { Text = L.T("glam.reset_all") };
         resetAllBtn.Pressed += () =>
         {
             foreach (var eq in _state.Equipment.Values)
@@ -183,7 +230,7 @@ public sealed partial class GlamourPanel : VBoxContainer
 
         _itemSearchEdit = new LineEdit
         {
-            PlaceholderText = "Digite o nome do item (ex: Dalmascan, 2B, Hempen)...",
+            PlaceholderText = L.T("glam.search_item.ph"),
             ClearButtonEnabled = true
         };
         _itemSearchEdit.TextChanged += _ => RefreshItemSearchResults();
@@ -191,7 +238,7 @@ public sealed partial class GlamourPanel : VBoxContainer
 
         _onlyCompatibleCheck = new CheckBox
         {
-            Text = "Mostrar apenas itens compatíveis com Raça/Gênero",
+            Text = L.T("glam.only_compat"),
             ButtonPressed = true
         };
         _onlyCompatibleCheck.AddThemeFontSizeOverride("font_size", 11);
@@ -201,7 +248,8 @@ public sealed partial class GlamourPanel : VBoxContainer
         var itemScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 260),
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true
         };
         pickerVBox.AddChild(itemScroll);
 
@@ -234,7 +282,7 @@ public sealed partial class GlamourPanel : VBoxContainer
 
         _dyeSearchEdit = new LineEdit
         {
-            PlaceholderText = "Buscar tintura (ex: Jet Black, Pure White, Red)...",
+            PlaceholderText = L.T("glam.search_dye.ph"),
             ClearButtonEnabled = true
         };
         _dyeSearchEdit.TextChanged += _ => RefreshDyeGrid();
@@ -243,7 +291,8 @@ public sealed partial class GlamourPanel : VBoxContainer
         var dyeScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 220),
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true
         };
         dyeVBox.AddChild(dyeScroll);
 
@@ -320,7 +369,7 @@ public sealed partial class GlamourPanel : VBoxContainer
         slotLabel.AddThemeFontSizeOverride("font_size", 11);
         var itemNameLabel = new Label
         {
-            Text = "Vazio (Roupa base)",
+            Text = L.T("glam.empty_body"),
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             ClipText = true
         };
@@ -329,11 +378,11 @@ public sealed partial class GlamourPanel : VBoxContainer
         textCol.AddChild(itemNameLabel);
         topRow.AddChild(textCol);
 
-        var pickBtn = new Button { Text = "Trocar", CustomMinimumSize = new Vector2(62, 0) };
+        var pickBtn = new Button { Text = L.T("glam.change"), CustomMinimumSize = new Vector2(68, 0) };
         pickBtn.Pressed += () => OpenItemPicker(slot);
         topRow.AddChild(pickBtn);
 
-        var clearBtn = new Button { Text = "✕", CustomMinimumSize = new Vector2(28, 0), TooltipText = "Remover item" };
+        var clearBtn = new Button { Text = "✕", CustomMinimumSize = new Vector2(28, 0), TooltipText = L.T("glam.remove.tip") };
         clearBtn.Pressed += () =>
         {
             _state.Equipment[slot].Item = null;
@@ -351,8 +400,8 @@ public sealed partial class GlamourPanel : VBoxContainer
         dyeRow.AddThemeConstantOverride("separation", 6);
         outer.AddChild(dyeRow);
 
-        var (d1Swatch, d1Btn) = MakeDyeButton("Tintura 1", () => OpenDyePicker(slot, channel: 1));
-        var (d2Swatch, d2Btn) = MakeDyeButton("Tintura 2", () => OpenDyePicker(slot, channel: 2));
+        var (d1Swatch, d1Btn) = MakeDyeButton(L.T("glam.dye1"), () => OpenDyePicker(slot, channel: 1));
+        var (d2Swatch, d2Btn) = MakeDyeButton(L.T("glam.dye2"), () => OpenDyePicker(slot, channel: 2));
         dyeRow.AddChild(d1Swatch);
         dyeRow.AddChild(d1Btn);
         dyeRow.AddChild(d2Swatch);
@@ -362,10 +411,10 @@ public sealed partial class GlamourPanel : VBoxContainer
         {
             _visorBtn = new Button
             {
-                Text = "Visor (/visor): Indisponível",
+                Text = L.T("glam.visor.none"),
                 Disabled = true,
                 SizeFlagsHorizontal = SizeFlags.ExpandFill,
-                TooltipText = "Alterna o visor do elmo/chapéu/óculos quando suportado pelo item"
+                TooltipText = L.T("glam.visor.unsupported.tip")
             };
             _visorBtn.AddThemeFontSizeOverride("font_size", 11);
             XivTheme.StylePillActionButton(_visorBtn);
@@ -444,13 +493,13 @@ public sealed partial class GlamourPanel : VBoxContainer
         textCol.AddThemeConstantOverride("separation", 1);
         var slotLabel = new Label
         {
-            Text = "Óculos / Facewear (Dawntrail)",
+            Text = L.T("glam.facewear.label"),
             Modulate = XivTheme.TextGold
         };
         slotLabel.AddThemeFontSizeOverride("font_size", 11);
         _facewearNameLabel = new Label
         {
-            Text = "Sem óculos",
+            Text = L.T("glam.facewear.empty"),
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             ClipText = true
         };
@@ -459,11 +508,11 @@ public sealed partial class GlamourPanel : VBoxContainer
         textCol.AddChild(_facewearNameLabel);
         topRow.AddChild(textCol);
 
-        var pickBtn = new Button { Text = "Trocar", CustomMinimumSize = new Vector2(62, 0) };
+        var pickBtn = new Button { Text = L.T("glam.change"), CustomMinimumSize = new Vector2(68, 0) };
         pickBtn.Pressed += OpenFacewearPicker;
         topRow.AddChild(pickBtn);
 
-        _facewearClearBtn = new Button { Text = "✕", CustomMinimumSize = new Vector2(28, 0), TooltipText = "Remover óculos" };
+        _facewearClearBtn = new Button { Text = "✕", CustomMinimumSize = new Vector2(28, 0), TooltipText = L.T("glam.facewear.remove.tip") };
         _facewearClearBtn.Pressed += () =>
         {
             _state.Facewear = null;
@@ -477,13 +526,14 @@ public sealed partial class GlamourPanel : VBoxContainer
 
     private void OpenFacewearPicker()
     {
+        _lastOpenerControl = GetViewport()?.GuiGetFocusOwner();
         _pickerIsFacewear = true;
         _dyePickerPanel.Visible = false;
         _itemPickerPanel.Visible = true;
-        _itemPickerTitle.Text = "Escolher Óculos / Facewear";
+        _itemPickerTitle.Text = L.T("glam.facewear.pick_title");
         _onlyCompatibleCheck.Visible = false;
         RefreshItemSearchResults();
-        _itemSearchEdit.GrabFocus();
+        FocusFirstChildButton(_itemResultsBox, _itemSearchEdit);
     }
 
     private static (Panel Swatch, Button Btn) MakeDyeButton(string label, Action onClick)
@@ -504,14 +554,15 @@ public sealed partial class GlamourPanel : VBoxContainer
 
     private void OpenItemPicker(EquipmentSlot slot)
     {
+        _lastOpenerControl = GetViewport()?.GuiGetFocusOwner();
         _pickerIsFacewear = false;
         _activePickerSlot = slot;
         _dyePickerPanel.Visible = false;
         _itemPickerPanel.Visible = true;
         _onlyCompatibleCheck.Visible = true;
-        _itemPickerTitle.Text = $"Escolher {slot.ToDisplayNamePt()}";
+        _itemPickerTitle.Text = L.F("glam.pick_title", slot.ToLocalizedName());
         RefreshItemSearchResults();
-        _itemSearchEdit.GrabFocus();
+        FocusFirstChildButton(_itemResultsBox, _itemSearchEdit);
     }
 
     private void RefreshItemSearchResults()
@@ -528,7 +579,7 @@ public sealed partial class GlamourPanel : VBoxContainer
             {
                 _itemResultsBox.AddChild(new Label
                 {
-                    Text = "Nenhum Facewear encontrado.",
+                    Text = L.T("glam.facewear.not_found"),
                     Modulate = new Color(0.7f, 0.72f, 0.78f)
                 });
                 return;
@@ -558,6 +609,7 @@ public sealed partial class GlamourPanel : VBoxContainer
                     RefreshFacewearCard();
                     _itemPickerPanel.Visible = false;
                     GlamourChanged?.Invoke();
+                    RefocusLastOpener();
                 };
                 _itemResultsBox.AddChild(btn);
             }
@@ -575,7 +627,7 @@ public sealed partial class GlamourPanel : VBoxContainer
         {
             _itemResultsBox.AddChild(new Label
             {
-                Text = "Nenhum item compatível encontrado.",
+                Text = L.T("glam.item_not_found"),
                 Modulate = new Color(0.7f, 0.72f, 0.78f)
             });
             return;
@@ -620,6 +672,7 @@ public sealed partial class GlamourPanel : VBoxContainer
                 RefreshSlotCard(_activePickerSlot);
                 _itemPickerPanel.Visible = false;
                 GlamourChanged?.Invoke();
+                RefocusLastOpener();
             };
 
             _itemResultsBox.AddChild(btn);
@@ -628,13 +681,14 @@ public sealed partial class GlamourPanel : VBoxContainer
 
     private void OpenDyePicker(EquipmentSlot slot, int channel)
     {
+        _lastOpenerControl = GetViewport()?.GuiGetFocusOwner();
         _activeDyeSlot = slot;
         _activeDyeChannel = channel;
         _itemPickerPanel.Visible = false;
         _dyePickerPanel.Visible = true;
-        _dyePickerTitle.Text = $"{slot.ToDisplayNamePt()} — Tintura {channel}";
+        _dyePickerTitle.Text = L.F("glam.dye_title", slot.ToLocalizedName(), channel);
         RefreshDyeGrid();
-        _dyeSearchEdit.GrabFocus();
+        FocusFirstChildButton(_dyeGrid, _dyeSearchEdit);
     }
 
     private void RefreshDyeGrid()
@@ -685,12 +739,20 @@ public sealed partial class GlamourPanel : VBoxContainer
                     ContentMarginLeft = 6,
                     ContentMarginRight = 4
                 };
+                var focusStyle = (StyleBoxFlat)style.Duplicate();
+                focusStyle.BorderColor = new Color(1f, 1f, 1f);
+                focusStyle.BorderWidthLeft = 2;
+                focusStyle.BorderWidthRight = 2;
+                focusStyle.BorderWidthTop = 2;
+                focusStyle.BorderWidthBottom = 2;
                 row.AddThemeStyleboxOverride("normal", style);
                 row.AddThemeStyleboxOverride("hover", style);
                 row.AddThemeStyleboxOverride("pressed", style);
+                row.AddThemeStyleboxOverride("focus", focusStyle);
                 var textCol = lum > 0.52f ? new Color(0.08f, 0.08f, 0.10f) : new Color(0.96f, 0.96f, 0.98f);
                 row.AddThemeColorOverride("font_color", textCol);
                 row.AddThemeColorOverride("font_hover_color", textCol);
+                row.AddThemeColorOverride("font_focus_color", textCol);
                 row.AddThemeColorOverride("font_pressed_color", textCol);
             }
 
@@ -705,6 +767,7 @@ public sealed partial class GlamourPanel : VBoxContainer
                 RefreshSlotCard(_activeDyeSlot);
                 _dyePickerPanel.Visible = false;
                 GlamourChanged?.Invoke();
+                RefocusLastOpener();
             };
 
             _dyeGrid.AddChild(row);
@@ -729,7 +792,7 @@ public sealed partial class GlamourPanel : VBoxContainer
         }
         else
         {
-            _facewearNameLabel.Text = "Sem óculos (Facewear)";
+            _facewearNameLabel.Text = L.T("glam.facewear.empty");
             _facewearIcon.Texture = null;
             _facewearClearBtn.Disabled = true;
         }
@@ -751,15 +814,15 @@ public sealed partial class GlamourPanel : VBoxContainer
         }
         else
         {
-            w.ItemName.Text = slot == EquipmentSlot.Head ? "Sem chapéu / elmo" : "Roupa base (Smallclothes)";
+            w.ItemName.Text = slot == EquipmentSlot.Head ? L.T("glam.empty_head") : L.T("glam.empty_body");
             w.Icon.Texture = null;
             w.ClearBtn.Disabled = true;
             w.Dye1Btn.Disabled = true;
             w.Dye2Btn.Disabled = true;
         }
 
-        UpdateDyeButtonVisual(w.Dye1Swatch, w.Dye1Btn, eq.Dye1Id, "Tintura 1");
-        UpdateDyeButtonVisual(w.Dye2Swatch, w.Dye2Btn, eq.Dye2Id, "Tintura 2");
+        UpdateDyeButtonVisual(w.Dye1Swatch, w.Dye1Btn, eq.Dye1Id, L.T("glam.dye1"));
+        UpdateDyeButtonVisual(w.Dye2Swatch, w.Dye2Btn, eq.Dye2Id, L.T("glam.dye2"));
 
         if (slot == EquipmentSlot.Head)
             UpdateVisorButtonVisual();
@@ -778,15 +841,15 @@ public sealed partial class GlamourPanel : VBoxContainer
         if (!gmp.Enabled)
         {
             _visorBtn.Disabled = true;
-            _visorBtn.Text = headItem is null ? "Visor (/visor): Sem item equipado" : "Visor (/visor): Não suportado";
-            _visorBtn.TooltipText = "Esta peça de cabeça não possui opção de /visor no jogo.";
+            _visorBtn.Text = headItem is null ? L.T("glam.visor.none") : L.T("glam.visor.unsupported");
+            _visorBtn.TooltipText = L.T("glam.visor.unsupported.tip");
             XivTheme.StylePillActionButton(_visorBtn, highlighted: false);
         }
         else
         {
             _visorBtn.Disabled = false;
-            _visorBtn.Text = _state.VisorOpen ? "Visor (/visor): Aberto" : "Visor (/visor): Fechado";
-            _visorBtn.TooltipText = $"Alternar Visor (/visor) — {gmp.SummaryLabel}";
+            _visorBtn.Text = _state.VisorOpen ? L.T("glam.visor.open") : L.T("glam.visor.closed");
+            _visorBtn.TooltipText = L.F("glam.visor.tip", gmp.SummaryLabel);
             XivTheme.StylePillActionButton(_visorBtn, highlighted: _state.VisorOpen);
         }
     }

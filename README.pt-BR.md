@@ -45,11 +45,11 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 - Catálogo pesquisável com milhares de peças equipáveis (**Cabeça, Tronco, Mãos, Pernas e Pés**) + **Óculos / Facewear do Dawntrail 7.0+ (730+ itens)** equipáveis em paralelo com chapéus e capacetes, com filtro automático de restrições por raça e gênero (`EquipRaceCategory`).
 - **125 tinturas oficiais (`Stain`)** com suporte completo a **2 canais de tintura** (`Dye 1` e `Dye 2`).
 - Suporte aos formatos de material clássico (`characterlegacy.shpk`), Dawntrail (`character.shpk` com ColorSet de 64 bytes, `Roughness` e `Metalness` nativos) e tecidos translúcidos (`characterstockings.shpk`).
-- **Recorte anti-clipping, variantes raciais e `/visor`:** suporte completo aos 64 bits do `equipmentparameter.eqp` (calças/botas, mangas/luvas, ocultação de topo do cabelo `atr_kam` + `shp_hib` sob chapéus, orelhas/chifres de Miqo'te/Elezen/Au Ra/Viera, buraco de cauda racial `atr_tls`/`atr_tlh`), máscaras `.imc` e alternância de **`/visor`** animado/brilho via `gimmickparameter.gmp` e `extra_met.est`.
+- **Recorte anti-clipping, variantes raciais e `/visor`:** suporte completo aos 64 bits do `equipmentparameter.eqp` (calças/botas, mangas/luvas, ocultação de rosto e óculos em elmos fechados via `HeadShowHead`, ocultação de topo do cabelo `atr_kam` + `shp_hib` sob chapéus, orelhas/chifres de Miqo'te/Elezen/Au Ra/Viera, buraco de cauda racial `atr_tls`/`atr_tlh`), máscaras `.imc` e alternância de **`/visor`** animado/brilho via `gimmickparameter.gmp` e `extra_met.est`.
 
 ### Emotes, Expressões Faciais e Editor de Poses
-- Leitor puro em C# de arquivos **Havok Tagfile v3** (`.sklb` e `.pap`) com fusão do esqueleto corporal (`b0001`) + esqueleto facial racial (`fXXXX`, ~184 ossos).
-- Decodificador completo de `hkaSplineCompressedAnimation` (`POLAR32`, `THREECOMP40`, `THREECOMP48`, sem compressão) para **mais de 250 emotes oficiais**, com retargeting de altura entre raças.
+- Leitor puro em C# de arquivos **Havok Tagfile v3 e v5** (`.sklb` e `.pap`) com fusão do esqueleto corporal (`b0001`) + esqueleto facial racial (`fXXXX`, ~184 ossos) e suporte a esqueletos customizados de mods.
+- Decodificador completo de `hkaSplineCompressedAnimation` (`POLAR32`, `THREECOMP40`, `THREECOMP48`, sem compressão) para **mais de 250 emotes oficiais**, com retargeting de altura entre raças e curvatura/balanço natural da cauda (`resident/idle.pap`).
 - **Animações faciais aditivas:** sincronização automática das expressões ligadas aos emotes (via TMB `cfxf_*`), seletor com **29 expressões faciais** (`/smile`, `/wink`, `/angry`, `/sad`, etc.) e piscar automático dos olhos (`cfxb_blink1`).
 - **Editor manual de poses:** ajuste de rotação por osso (X/Y/Z) sobre a pose base ou emotes pausados, com salvar e carregar poses em JSON.
 
@@ -69,13 +69,13 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
   8. Estúdio Quente (Creme)
   9. Chroma Key (Verde)
   10. Chroma Key (Branco)
-- **Interface *Aether & Gold*:** tema inspirado no visual moderno de *Final Fantasy*, com suporte a modo janela maximizada / tela cheia em janela e câmera orbital com enquadramento rápido (**Corpo** / **Rosto**).
+- **Interface *Aether & Gold*, 3 idiomas e múltiplos controles:** tema inspirado no visual moderno de *Final Fantasy*, tela cheia em janela, enquadramento rápido (**Corpo** / **Rosto**), seletor de idioma ao vivo (**Português**, **English**, **日本語**), gestos **multitoque** e suporte completo a **controle Xbox Series** com troca automática entre modo Teclado/Mouse e Controle e ícones vetoriais dos botões.
 
 ### Aba Plugins (Integrações Opcionais com Glamourer e Penumbra)
 - **Integração Glamourer (cartão retrátil liga/desliga):** detecta automaticamente os presets `.json` salvos pelo Glamourer no PC, permite carregar/salvar presets e **importar/exportar strings Base64 do Glamourer** (incluindo aparência, roupas, 2 tinturas, Facewear e `/visor`).
-- **Integração Penumbra (cartão retrátil liga/desliga, VFS somente-leitura):** lê sua pasta local de mods do Penumbra e importa pacotes **`.pmp`** para `%AppData%\XivCharViewer\Mods` sem alterar arquivos do jogo nem do Penumbra.
+- **Integração Penumbra (cartão retrátil liga/desliga, VFS somente-leitura):** lê sua pasta local de mods do Penumbra e importa pacotes **`.pmp`** para `%AppData%\XivCharViewer\Mods` (com caminho visível, botão para abrir a pasta e desinstalação segura para a Lixeira do Windows) sem alterar arquivos do jogo nem do Penumbra.
   - Compatível com Penumbra **FileVersion 3 e 4** (`meta.json`, `default_mod.json`, `group_*.json`), páginas (`PageNames`) e todos os 4 tipos de grupo (**`Single`**, **`Multi`**, **`Imc`** toggles e **`Combining`**).
-  - Suporta empilhamento por prioridade (mods acima sobrescrevem os de baixo apenas nos arquivos em conflito, com indicador `⚡`), manipulações de metadados (**`Atr`**, **`Shp`**, **`Eqdp`**, **`Eqp`**, **`Imc`**), leitura de samplers CRC32 nos `.mtrl`, fallback de ossos customizados e lista de **Itens Afetados** com botão **`Equipar`** em 1 clique.
+  - Suporta empilhamento por prioridade (mods acima sobrescrevem os de baixo apenas nos arquivos em conflito, com indicador `⚡`), manipulações de metadados (**`Atr`**, **`Shp`**, **`Eqdp`**, **`Eqp`**, **`Imc`**, **`Est`**, **`Gmp`**), texturas **BC7/BC5** via GPU (incluindo mipmaps contíguos do TexTools), samplers CRC32 nos `.mtrl`, esqueletos Havok v5 e lista de **Itens / Cabelos Afetados** com botão **`Equipar / Aplicar`** em 1 clique.
 
 ### Estúdio de Captura de Fotos (Screenshot & Recorte)
 - Captura limpa da cena 3D **sem HUD**, com opção de resolução nativa (**1×**) ou **2× (supersampling)** para máxima nitidez, acessível pelo botão de foto ou pela tecla `F12`.
@@ -120,7 +120,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Tema Aether & Gold, painéis, seletores e modal de recorte
 │       └── Shaders/                 # Shaders PBR (pele, cabelo 1/2-sided, sobrancelhas, olhos, gear, skybox)
 └── tests/
-    └── XivViewer.Core.Tests/        # Suíte de validação (69 testes sobre dados reais do jogo)
+    └── XivViewer.Core.Tests/        # Suíte de validação (91 testes sobre dados reais do jogo)
 ```
 
 ---
@@ -153,17 +153,15 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. (Opcional) Gerar o pacote .zip pronto para Windows x64 localmente
-.\scripts\build-release.ps1 -Version "0.6.0"
+.\scripts\build-release.ps1 -Version "0.7.0"
 ```
 
 Para executar a aplicação pelo editor, abra `src/XivViewer.Godot/project.godot` no **Godot 4.7 (.NET)** e pressione **F5**.
 
-### Atalhos Úteis
-- **Botão esquerdo + arrastar:** orbitar câmera ao redor da personagem
-- **Botão direito ou do meio + arrastar:** mover enquadramento (pan)
-- **Roda do mouse:** zoom
-- **`F12`:** captura rápida de foto
-- **`Esc`:** fechar popups / modal de recorte de foto
+### Controles e Atalhos
+- **Mouse / Teclado:** botão esquerdo + arrastar (orbitar), direito/meio + arrastar (pan), roda do mouse (zoom), teclas `1`–`4` (abas), `F12` (foto rápida), `Esc` (fechar modais).
+- **Controle Xbox Series:** `D-Pad` (navegar na interface), `A` (selecionar/confirmar), `B` (voltar/fechar), `LB`/`RB` (trocar abas), `RS` (orbitar câmera), `LS` (mover câmera), `LT`/`RT` (zoom), `Y` (foto rápida), `X` (alternar Corpo/Rosto), `View` (ocultar HUD), `Menu` (tela cheia).
+- **Tela de Toque:** 1 dedo (orbitar), pinça com 2 dedos (zoom), arrastar com 2 dedos (pan).
 
 ---
 

@@ -98,8 +98,12 @@ public sealed class HavokTagfileReader
             switch (tag)
             {
                 case TAG_FILE_INFO:
-                    _ = ReadPackedInt(); // version (3)
+                {
+                    int fileVer = ReadPackedInt(); // 3 in vanilla FFXIV, 5 in Havok 2014 (IVCS / YaS custom skeletons)
+                    if (fileVer >= 5)
+                        _ = ReadCachedString(); // SDK version string (e.g. "hk_2014.1.0-r1")
                     break;
+                }
                 case TAG_METADATA:
                     ReadClassDef();
                     break;

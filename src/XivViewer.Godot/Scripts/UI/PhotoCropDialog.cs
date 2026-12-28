@@ -1,4 +1,5 @@
 using Godot;
+using XivViewer.Core.Services;
 
 namespace XivViewer.Godot.UI;
 
@@ -14,7 +15,10 @@ public sealed partial class PhotoCropDialog : Control
 
     private readonly CropPreviewCanvas _canvas;
     private readonly Label _infoLabel;
+    private readonly Button _saveAsBtn;
+    private readonly HBoxContainer _xboxPromptRow;
     private readonly List<(Button Btn, float? Ratio)> _presetButtons = new();
+    private int _selectedPresetIndex;
     private Image? _sourceImage;
 
     public PhotoCropDialog()
@@ -54,7 +58,7 @@ public sealed partial class PhotoCropDialog : Control
         header.AddChild(new ColorRect { Color = XivTheme.AccentGold, CustomMinimumSize = new Vector2(3, 20) });
         var titleLbl = new Label
         {
-            Text = "PRÉVIA & RECORTE DO CANVAS (COM FUNDO)",
+            Text = L.T("crop.title"),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             Modulate = XivTheme.TextGold
         };
@@ -69,12 +73,12 @@ public sealed partial class PhotoCropDialog : Control
         // Aspect Ratio Preset Bar
         var presetRow = new HBoxContainer();
         presetRow.AddThemeConstantOverride("separation", 6);
-        var ratioLbl = new Label { Text = "Proporção:", Modulate = XivTheme.TextMuted };
+        var ratioLbl = new Label { Text = L.T("crop.ratio"), Modulate = XivTheme.TextMuted };
         ratioLbl.AddThemeFontSizeOverride("font_size", 12);
         presetRow.AddChild(ratioLbl);
 
-        AddPresetButton(presetRow, "Original", -1f);
-        AddPresetButton(presetRow, "Livre", null);
+        AddPresetButton(presetRow, L.T("crop.original"), -1f);
+        AddPresetButton(presetRow, L.T("crop.free"), null);
         AddPresetButton(presetRow, "16:9", 16f / 9f);
         AddPresetButton(presetRow, "9:16", 9f / 16f);
         AddPresetButton(presetRow, "4:5", 4f / 5f);
@@ -121,7 +125,7 @@ public sealed partial class PhotoCropDialog : Control
 
         _infoLabel = new Label
         {
-            Text = "Arraste o quadro ou os cantos dourados para ajustar o enquadramento.",
+            Text = L.T("crop.hint"),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             Modulate = XivTheme.TextMuted,
             ClipText = true
@@ -129,15 +133,14 @@ public sealed partial class PhotoCropDialog : Control
         _infoLabel.AddThemeFontSizeOverride("font_size", 12);
         footer.AddChild(_infoLabel);
 
-        var cancelBtn = new Button { Text = "Cancelar" };
+        var cancelBtn = new Button { Text = L.T("crop.cancel") };
         XivTheme.StylePillActionButton(cancelBtn);
         cancelBtn.Pressed += () => Visible = false;
         footer.AddChild(cancelBtn);
 
         var quickSaveBtn = new Button
         {
-            Text = "Salvar Rápido",
-            TooltipText = "Exportar recorte direto para Imagens\\XivCharViewer"
+            Text = L.T("photo.quick_save")
         };
         XivTheme.StylePillActionButton(quickSaveBtn);
         quickSaveBtn.Pressed += () =>
@@ -149,22 +152,51 @@ public sealed partial class PhotoCropDialog : Control
         };
         footer.AddChild(quickSaveBtn);
 
-        var saveAsBtn = new Button
+        _saveAsBtn = new Button
         {
-            Text = "Exportar PNG...",
-            TooltipText = "Escolher pasta e nome para salvar o PNG recortado"
+            Text = L.T("photo.export_png")
         };
-        XivTheme.StylePillActionButton(saveAsBtn, highlighted: true);
-        saveAsBtn.Pressed += () =>
+        XivTheme.StylePillActionButton(_saveAsBtn, highlighted: true);
+        _saveAsBtn.Pressed += () =>
         {
             var cropped = BuildCroppedImage();
             Visible = false;
             if (cropped is not null)
                 SaveAsRequested?.Invoke(cropped);
         };
-        footer.AddChild(saveAsBtn);
+        footer.AddChild(_saveAsBtn);
 
         root.AddChild(footer);
+
+        // Xbox Series glyph strip shown automatically in Gamepad mode
+        _xboxPromptRow = new HBoxContainer
+        {
+            Visible = InputModeManager.IsGamepad,
+            Alignment = BoxContainer.AlignmentMode.End
+        };
+        _xboxPromptRow.AddThemeConstantOverride("separation", 12);
+        _xboxPromptRow.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.LS, L.T("gp.move"), 17f));
+        _xboxPromptRow.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.RS, L.T("gp.resize"), 17f));
+        _xboxPromptRow.AddChild(XboxGlyph.CreateDualPrompt(XboxButtonGlyph.LB, XboxButtonGlyph.RB, L.T("gp.ratio"), 17f));
+        _xboxPromptRow.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.A, L.T("gp.select"), 17f));
+        _xboxPromptRow.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.B, L.T("crop.cancel"), 17f));
+        root.AddChild(_xboxPromptRow);
+    }
+
+    public override void _EnterTree()
+    {
+        InputModeManager.ModeChanged += OnInputModeChanged;
+        _xboxPromptRow.Visible = InputModeManager.IsGamepad;
+    }
+
+    public override void _ExitTree()
+    {
+        InputModeManager.ModeChanged -= OnInputModeChanged;
+    }
+
+    private void OnInputModeChanged(UiInputMode mode)
+    {
+        _xboxPromptRow.Visible = mode == UiInputMode.Gamepad;
     }
 
     public void OpenWithImage(Image capturedImage)
@@ -174,6 +206,38 @@ public sealed partial class PhotoCropDialog : Control
         SelectPreset(0); // Default: Original (Full Canvas)
         UpdateInfoLabel();
         Visible = true;
+        if (InputModeManager.IsGamepad)
+            Callable.From(() => _saveAsBtn.GrabFocus()).CallDeferred();
+    }
+
+    public void CyclePreset(int delta)
+    {
+        if (_presetButtons.Count == 0) return;
+        int next = (_selectedPresetIndex + delta + _presetButtons.Count) % _presetButtons.Count;
+        SelectPreset(next);
+    }
+
+    public override void _Process(double delta)
+    {
+        if (!Visible || _sourceImage is null)
+            return;
+
+        var pads = Input.GetConnectedJoypads();
+        if (pads.Count == 0) return;
+
+        float dt = (float)delta;
+        foreach (int dev in pads)
+        {
+            float lx = Input.GetJoyAxis(dev, JoyAxis.LeftX);
+            float ly = Input.GetJoyAxis(dev, JoyAxis.LeftY);
+            if (Mathf.Abs(lx) > 0.20f || Mathf.Abs(ly) > 0.20f)
+                _canvas.NudgeCropPosition(new Vector2(lx, ly) * dt * 420f);
+
+            float rx = Input.GetJoyAxis(dev, JoyAxis.RightX);
+            float ry = Input.GetJoyAxis(dev, JoyAxis.RightY);
+            if (Mathf.Abs(rx) > 0.20f || Mathf.Abs(ry) > 0.20f)
+                _canvas.NudgeCropSize(new Vector2(rx, ry) * dt * 360f);
+        }
     }
 
     private void AddPresetButton(HBoxContainer row, string label, float? ratio)
@@ -189,6 +253,7 @@ public sealed partial class PhotoCropDialog : Control
 
     private void SelectPreset(int index)
     {
+        _selectedPresetIndex = index;
         for (int i = 0; i < _presetButtons.Count; i++)
             XivTheme.StylePillActionButton(_presetButtons[i].Btn, highlighted: i == index);
 
@@ -205,7 +270,7 @@ public sealed partial class PhotoCropDialog : Control
     {
         if (_sourceImage is null) return;
         var rect = _canvas.GetPixelCropRect();
-        _infoLabel.Text = $"Recorte final: {rect.Size.X} × {rect.Size.Y} px  (Original: {_sourceImage.GetWidth()} × {_sourceImage.GetHeight()}) — arraste o quadro ou os cantos";
+        _infoLabel.Text = L.F("crop.info", rect.Size.X, rect.Size.Y, _sourceImage.GetWidth(), _sourceImage.GetHeight());
     }
 
     private Image? BuildCroppedImage()
@@ -232,8 +297,29 @@ public sealed partial class PhotoCropDialog : Control
         private Vector2 _dragStartMouse;
         private Rect2 _dragStartCrop;
 
-        private const float HandleRadius = 11f;
+        private const float HandleRadiusMouse = 16f;
+        private const float HandleRadiusTouch = 30f;
         private const float MinCropPx = 64f;
+        private int _activeTouchIndex = -1;
+
+        public void NudgeCropPosition(Vector2 deltaPx)
+        {
+            if (_texture is null) return;
+            float nx = Mathf.Clamp(_cropPx.Position.X + deltaPx.X, 0f, _imgSize.X - _cropPx.Size.X);
+            float ny = Mathf.Clamp(_cropPx.Position.Y + deltaPx.Y, 0f, _imgSize.Y - _cropPx.Size.Y);
+            _cropPx = new Rect2(nx, ny, _cropPx.Size.X, _cropPx.Size.Y);
+            QueueRedraw();
+            CropChanged?.Invoke();
+        }
+
+        public void NudgeCropSize(Vector2 deltaPx)
+        {
+            if (_texture is null) return;
+            _dragStartCrop = _cropPx;
+            ApplyCornerResize(DragMode.SE, deltaPx);
+            QueueRedraw();
+            CropChanged?.Invoke();
+        }
 
         public void SetImage(Image img)
         {
@@ -346,58 +432,82 @@ public sealed partial class PhotoCropDialog : Control
         {
             if (_texture is null || _imgDrawRect.Size.X <= 1f) return;
 
-            if (@event is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left)
+            if (@event is InputEventScreenTouch st)
             {
-                if (mb.Pressed)
+                if (st.Pressed && _activeTouchIndex == -1)
                 {
-                    Rect2 scrCrop = PixelToScreen(_cropPx);
-                    Vector2 mp = mb.Position;
-
-                    if (mp.DistanceTo(scrCrop.Position) <= HandleRadius) _dragMode = DragMode.NW;
-                    else if (mp.DistanceTo(new Vector2(scrCrop.End.X, scrCrop.Position.Y)) <= HandleRadius) _dragMode = DragMode.NE;
-                    else if (mp.DistanceTo(new Vector2(scrCrop.Position.X, scrCrop.End.Y)) <= HandleRadius) _dragMode = DragMode.SW;
-                    else if (mp.DistanceTo(scrCrop.End) <= HandleRadius) _dragMode = DragMode.SE;
-                    else if (scrCrop.HasPoint(mp)) _dragMode = DragMode.Move;
-                    else if (_imgDrawRect.HasPoint(mp))
-                    {
-                        // Click outside crop box: re-center crop box smoothly at click point
-                        var pxClick = ScreenToPixel(mp);
-                        float nx = Mathf.Clamp(pxClick.X - _cropPx.Size.X * 0.5f, 0f, _imgSize.X - _cropPx.Size.X);
-                        float ny = Mathf.Clamp(pxClick.Y - _cropPx.Size.Y * 0.5f, 0f, _imgSize.Y - _cropPx.Size.Y);
-                        _cropPx.Position = new Vector2(nx, ny);
-                        _dragMode = DragMode.Move;
-                        QueueRedraw();
-                        CropChanged?.Invoke();
-                    }
-
-                    _dragStartMouse = mp;
-                    _dragStartCrop = _cropPx;
+                    _activeTouchIndex = st.Index;
+                    BeginPointerDrag(st.Position, HandleRadiusTouch);
                 }
-                else
+                else if (!st.Pressed && st.Index == _activeTouchIndex)
                 {
+                    _activeTouchIndex = -1;
                     _dragMode = DragMode.None;
                 }
                 AcceptEvent();
+                return;
             }
-            else if (@event is InputEventMouseMotion mm && _dragMode != DragMode.None)
+            if (@event is InputEventScreenDrag sd && sd.Index == _activeTouchIndex && _dragMode != DragMode.None)
             {
-                Vector2 deltaPx = (mm.Position - _dragStartMouse) * (_imgSize.X / _imgDrawRect.Size.X);
+                UpdatePointerDrag(sd.Position);
+                AcceptEvent();
+                return;
+            }
 
-                if (_dragMode == DragMode.Move)
-                {
-                    float nx = Mathf.Clamp(_dragStartCrop.Position.X + deltaPx.X, 0f, _imgSize.X - _dragStartCrop.Size.X);
-                    float ny = Mathf.Clamp(_dragStartCrop.Position.Y + deltaPx.Y, 0f, _imgSize.Y - _dragStartCrop.Size.Y);
-                    _cropPx = new Rect2(nx, ny, _dragStartCrop.Size.X, _dragStartCrop.Size.Y);
-                }
+            if (@event is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left && mb.Device != -1)
+            {
+                if (mb.Pressed)
+                    BeginPointerDrag(mb.Position, HandleRadiusMouse);
                 else
-                {
-                    ApplyCornerResize(_dragMode, deltaPx);
-                }
-
-                QueueRedraw();
-                CropChanged?.Invoke();
+                    _dragMode = DragMode.None;
                 AcceptEvent();
             }
+            else if (@event is InputEventMouseMotion mm && mm.Device != -1 && _dragMode != DragMode.None)
+            {
+                UpdatePointerDrag(mm.Position);
+                AcceptEvent();
+            }
+        }
+
+        private void BeginPointerDrag(Vector2 mp, float handleRadius)
+        {
+            Rect2 scrCrop = PixelToScreen(_cropPx);
+            if (mp.DistanceTo(scrCrop.Position) <= handleRadius) _dragMode = DragMode.NW;
+            else if (mp.DistanceTo(new Vector2(scrCrop.End.X, scrCrop.Position.Y)) <= handleRadius) _dragMode = DragMode.NE;
+            else if (mp.DistanceTo(new Vector2(scrCrop.Position.X, scrCrop.End.Y)) <= handleRadius) _dragMode = DragMode.SW;
+            else if (mp.DistanceTo(scrCrop.End) <= handleRadius) _dragMode = DragMode.SE;
+            else if (scrCrop.HasPoint(mp)) _dragMode = DragMode.Move;
+            else if (_imgDrawRect.HasPoint(mp))
+            {
+                var pxClick = ScreenToPixel(mp);
+                float nx = Mathf.Clamp(pxClick.X - _cropPx.Size.X * 0.5f, 0f, _imgSize.X - _cropPx.Size.X);
+                float ny = Mathf.Clamp(pxClick.Y - _cropPx.Size.Y * 0.5f, 0f, _imgSize.Y - _cropPx.Size.Y);
+                _cropPx.Position = new Vector2(nx, ny);
+                _dragMode = DragMode.Move;
+                QueueRedraw();
+                CropChanged?.Invoke();
+            }
+
+            _dragStartMouse = mp;
+            _dragStartCrop = _cropPx;
+        }
+
+        private void UpdatePointerDrag(Vector2 mp)
+        {
+            Vector2 deltaPx = (mp - _dragStartMouse) * (_imgSize.X / _imgDrawRect.Size.X);
+            if (_dragMode == DragMode.Move)
+            {
+                float nx = Mathf.Clamp(_dragStartCrop.Position.X + deltaPx.X, 0f, _imgSize.X - _dragStartCrop.Size.X);
+                float ny = Mathf.Clamp(_dragStartCrop.Position.Y + deltaPx.Y, 0f, _imgSize.Y - _dragStartCrop.Size.Y);
+                _cropPx = new Rect2(nx, ny, _dragStartCrop.Size.X, _dragStartCrop.Size.Y);
+            }
+            else
+            {
+                ApplyCornerResize(_dragMode, deltaPx);
+            }
+
+            QueueRedraw();
+            CropChanged?.Invoke();
         }
 
         private void ApplyCornerResize(DragMode corner, Vector2 deltaPx)

@@ -27,7 +27,7 @@ public sealed class HavokSplineDecoder
         var anim = DecodePapSingle(papPath, animName);
 
         // Some race-specific .pap files (e.g. Miqo'te dance.pap) only contain a 6-bone tail overlay;
-        // fall back to c0101 full-body emote animation when track count is < 20.
+        // fall back to c0101 full-body emote animation when track count is < 20 AND merge the racial tail tracks onto it!
         if ((anim is null || anim.Tracks.Count < 20) && !papPath.Contains("/c0101/", StringComparison.OrdinalIgnoreCase))
         {
             int cIdx = papPath.IndexOf("/c", StringComparison.OrdinalIgnoreCase);
@@ -38,12 +38,61 @@ public sealed class HavokSplineDecoder
                 {
                     var fullBody = DecodePapSingle(fallback, animName);
                     if (fullBody is not null && fullBody.Tracks.Count > (anim?.Tracks.Count ?? 0))
+                    {
+                        if (anim is not null)
+                        {
+                            foreach (var (boneName, track) in anim.Tracks)
+                            {
+                                if (boneName.Contains("sippo", StringComparison.OrdinalIgnoreCase) ||
+                                    boneName.Contains("zer", StringComparison.OrdinalIgnoreCase))
+                                    fullBody.Tracks[boneName] = track;
+                            }
+                        }
                         return fullBody;
+                    }
                 }
             }
         }
 
         return anim;
+    }
+
+    /// <summary>
+    /// Decodes only the racial tail tracks (n_sippo_a..e) from FFXIV's official standing idle clip (resident/idle.pap),
+    /// giving Miqo'te, Au Ra, and Hrothgar tails their authentic natural hanging S-curve and subtle idle sway
+    /// instead of sticking straight out in raw .sklb bind pose.
+    /// </summary>
+    public DecodedAnimation? DecodeTailIdleClip(int raceCode)
+    {
+        string papPath = $"chara/human/c{raceCode:D4}/animation/a0001/bt_common/resident/idle.pap";
+        if (!_data.FileExists(papPath))
+            return null;
+
+        var baseSkel = _skeletons.GetBaseSkeleton(raceCode);
+        if (baseSkel is null || baseSkel.FindBone("n_sippo_a") < 0)
+            return null;
+
+        var full = DecodeClipFromPap(papPath, baseSkel, clipNameFilter: "cbnm_id0", "TailIdle", raceCode)
+                ?? DecodeClipFromPap(papPath, baseSkel, clipNameFilter: null, "TailIdle", raceCode);
+        if (full is null)
+            return null;
+
+        var tailOnly = new DecodedAnimation
+        {
+            Name = "TailIdle",
+            SourceRaceCode = raceCode,
+            Duration = full.Duration,
+            NumFrames = full.NumFrames,
+            IsAdditive = full.IsAdditive
+        };
+
+        foreach (var (boneName, track) in full.Tracks)
+        {
+            if (boneName.Contains("sippo", StringComparison.OrdinalIgnoreCase))
+                tailOnly.Tracks[boneName] = track;
+        }
+
+        return tailOnly.Tracks.Count > 0 ? tailOnly : null;
     }
 
     private DecodedAnimation? DecodePapSingle(string papPath, string animName)

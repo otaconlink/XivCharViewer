@@ -25,23 +25,39 @@ public static class XivTheme
     {
         var theme = new Theme();
 
+        // System font chain supporting Latin (PT-BR/EN), Japanese CJK (Yu Gothic UI / Meiryo), and UI glyphs cleanly on Windows
+        var sysFont = new SystemFont
+        {
+            FontNames = ["Segoe UI", "Yu Gothic UI", "Meiryo UI", "Meiryo", "MS Gothic", "Noto Sans CJK JP", "Sans-Serif"],
+            SubpixelPositioning = TextServer.SubpixelPositioning.Auto,
+            Antialiasing = TextServer.FontAntialiasing.Gray
+        };
+        theme.DefaultFont = sysFont;
+
+        // Clear focus highlight for Xbox controller / keyboard D-Pad navigation
+        var focusBox = MakeBox(new Color(0.145f, 0.220f, 0.360f, 0.94f), AccentGold, 2, 5, 10, 6);
+
         // Standard Buttons
         theme.SetStylebox("normal", "Button", MakeBox(new Color(0.105f, 0.140f, 0.220f, 0.92f), GoldBorderSoft, 1, 5, 10, 6));
         theme.SetStylebox("hover", "Button", MakeBox(new Color(0.155f, 0.210f, 0.330f, 0.96f), new Color(0.875f, 0.745f, 0.455f, 0.85f), 1, 5, 10, 6));
         theme.SetStylebox("pressed", "Button", MakeBox(new Color(0.090f, 0.155f, 0.265f, 0.98f), AccentAether, 1, 5, 10, 6));
+        theme.SetStylebox("focus", "Button", focusBox);
         theme.SetStylebox("disabled", "Button", MakeBox(new Color(0.075f, 0.095f, 0.145f, 0.65f), new Color(0.65f, 0.70f, 0.80f, 0.08f), 1, 5, 10, 6));
         theme.SetColor("font_color", "Button", TextPrimary);
         theme.SetColor("font_hover_color", "Button", TextGold);
+        theme.SetColor("font_focus_color", "Button", TextGold);
         theme.SetColor("font_pressed_color", "Button", AccentGold);
 
-        // CheckBox (clean transparent row, NOT inheriting heavy Button box borders)
+        // CheckBox (clean transparent row with crisp focus border for Xbox navigation)
         var cbEmpty = new StyleBoxEmpty { ContentMarginLeft = 2, ContentMarginRight = 4, ContentMarginTop = 3, ContentMarginBottom = 3 };
         var cbHover = MakeBox(new Color(0.345f, 0.706f, 1.0f, 0.08f), GoldBorderSoft, 1, 4, 4, 3);
+        var cbFocus = MakeBox(new Color(0.345f, 0.706f, 1.0f, 0.14f), AccentGold, 2, 4, 4, 3);
         theme.SetStylebox("normal", "CheckBox", cbEmpty);
         theme.SetStylebox("pressed", "CheckBox", cbEmpty);
         theme.SetStylebox("hover", "CheckBox", cbHover);
         theme.SetStylebox("hover_pressed", "CheckBox", cbHover);
-        theme.SetStylebox("focus", "CheckBox", cbEmpty);
+        theme.SetStylebox("focus", "CheckBox", cbFocus);
+        theme.SetStylebox("focus", "CheckButton", cbFocus);
         theme.SetColor("font_color", "CheckBox", TextPrimary);
         theme.SetColor("font_hover_color", "CheckBox", TextGold);
         theme.SetColor("font_pressed_color", "CheckBox", TextPrimary);
@@ -57,8 +73,10 @@ public static class XivTheme
         theme.SetStylebox("normal", "OptionButton", MakeBox(new Color(0.095f, 0.125f, 0.200f, 0.94f), GoldBorderSoft, 1, 5, 10, 6));
         theme.SetStylebox("hover", "OptionButton", MakeBox(new Color(0.145f, 0.195f, 0.305f, 0.96f), new Color(0.875f, 0.745f, 0.455f, 0.80f), 1, 5, 10, 6));
         theme.SetStylebox("pressed", "OptionButton", MakeBox(new Color(0.085f, 0.145f, 0.245f, 0.98f), AccentGold, 1, 5, 10, 6));
+        theme.SetStylebox("focus", "OptionButton", focusBox);
         theme.SetColor("font_color", "OptionButton", TextPrimary);
         theme.SetColor("font_hover_color", "OptionButton", TextGold);
+        theme.SetColor("font_focus_color", "OptionButton", TextGold);
 
         // PopupMenu (dropdown item lists)
         theme.SetStylebox("panel", "PopupMenu", MakeBox(new Color(0.065f, 0.088f, 0.145f, 0.97f), GoldBorder, 1, 5, 6, 6));

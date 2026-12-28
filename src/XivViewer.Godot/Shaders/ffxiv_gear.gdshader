@@ -15,6 +15,7 @@ uniform bool has_id_tex = false;
 uniform bool has_colorset = false;
 uniform bool is_legacy_colorset = false;
 uniform bool is_stockings = false;
+uniform bool norm_is_two_channel = false;
 uniform vec4 skin_color : source_color = vec4(0.93, 0.78, 0.69, 1.0);
 uniform float normal_strength : hint_range(0.0, 2.0) = 0.85;
 uniform float emissive_scale : hint_range(0.0, 3.0) = 1.0;
@@ -29,7 +30,7 @@ void fragment() {
     float alpha = 1.0;
     if (has_base_tex && base_sample.a < 0.99) {
         alpha = base_sample.a;
-    } else if (has_norm_tex) {
+    } else if (has_norm_tex && !norm_is_two_channel) {
         alpha = min(norm_sample.b, norm_sample.a);
     }
     if (alpha < 0.42) {

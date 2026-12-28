@@ -26,14 +26,27 @@ public partial class MainController : Control
 	private bool _suppressEvents;
 
 	// Layout / HUD state
-	private int _activeTabIndex; // 0 = Personagem, 1 = Roupas, 2 = Animações
+	private int _activeTabIndex; // 0 = Personagem, 1 = Roupas, 2 = Animações, 3 = Plugins
 	private bool _inspectorVisible = true;
-	private int _skyMode; // 0..9 (Estúdio Claro, Escuro, Etéreo, Pôr do Sol, Luar, Elpis, Preto, Creme, Chroma Verde/Branco)
+	private int _skyMode; // 0..9
 	private bool _showStudioGrid = true;
 	private bool _isBorderlessFullscreen;
+	private float _studioExposure = 0.92f;
+	private string? _loadedGameDir;
+	private XivSkeleton? _lastSkeleton;
+	private int _lastRaceCode;
 
 	// UI Controls
+	private Control _hudRoot = null!;
+	private Label _controlsHintLabel = null!;
+	private HBoxContainer _xboxHintBar = null!;
+	private HBoxContainer _inspectorXboxBar = null!;
+	private OptionButton _languageOption = null!;
 	private Label _breadcrumbLabel = null!;
+
+	// D-Pad hold auto-repeat state
+	private JoyButton? _heldDpadButton;
+	private double _dpadRepeatTimer;
 	private Label _drawerTitleLabel = null!;
 	private Label _pathLabel = null!;
 	private Label _statusLabel = null!;
@@ -133,8 +146,16 @@ public partial class MainController : Control
 	public override void _Ready()
 	{
 		SetAnchorsPreset(LayoutPreset.FullRect);
+		InputModeManager.ConfigureDpadOnlyUiActions();
+		_appSettings = AppSettingsService.Load();
+		L.SetLanguage(_appSettings.Language);
 		Theme = XivTheme.CreateGlobalTheme();
-		BuildUI();
+
+		BuildStudioViewport();
+		BuildHud();
+
+		InputModeManager.ModeChanged += OnInputModeChanged;
+		UpdateControlsHint();
 
 		var detected = GameDataService.AutoDetectGamePath();
 		if (detected is not null)
@@ -143,8 +164,332 @@ public partial class MainController : Control
 		}
 		else
 		{
-			_pathLabel.Text = "FFXIV não detectado";
-			_statusLabel.Text = "Clique em 'Pasta FFXIV' no topo para selecionar a instalação do jogo.";
+			_pathLabel.Text = L.T("app.not_detected");
+			_statusLabel.Text = L.T("app.not_detected.hint");
+		}
+	}
+
+	public override void _ExitTree()
+	{
+		InputModeManager.ModeChanged -= OnInputModeChanged;
+	}
+
+	public override void _Input(InputEvent @event)
+	{
+		// Dynamically switch between Keyboard/Mouse/Touch mode and Xbox Controller mode on live input
+		InputModeManager.ProcessInputEvent(@event);
+
+		// If the user presses D-Pad in Gamepad mode while the inspector is visible and nothing is focused,
+		// focus the first control in the active tab immediately so D-Pad navigation works on the first press!
+		if (@event is InputEventJoypadButton jb && jb.Pressed &&
+		    jb.ButtonIndex is JoyButton.DpadUp or JoyButton.DpadDown or JoyButton.DpadLeft or JoyButton.DpadRight)
+		{
+			if (_inspectorVisible && _photoCropDialog is not { Visible: true } && GetViewport().GuiGetFocusOwner() is null)
+			{
+				FocusFirstControlInActiveTab();
+				GetViewport().SetInputAsHandled();
+			}
+		}
+	}
+
+	public override void _Process(double delta)
+	{
+		if (_camera is not null)
+		{
+			bool modalOpen = _photoCropDialog is { Visible: true };
+			_camera.EnableGamepadCamera = !modalOpen;
+			// Dedicated analog sticks: Left Stick pans/moves framing even while Inspector is open!
+			_camera.AllowLeftStickPan = !modalOpen;
+		}
+
+		ProcessDpadAutoRepeat(delta);
+	}
+
+	private void ProcessDpadAutoRepeat(double delta)
+	{
+		if (!InputModeManager.IsGamepad)
+		{
+			_heldDpadButton = null;
+			return;
+		}
+
+		JoyButton? activeDir = null;
+		var pads = Input.GetConnectedJoypads();
+		foreach (int dev in pads)
+		{
+			if (Input.IsJoyButtonPressed(dev, JoyButton.DpadDown)) { activeDir = JoyButton.DpadDown; break; }
+			if (Input.IsJoyButtonPressed(dev, JoyButton.DpadUp)) { activeDir = JoyButton.DpadUp; break; }
+			if (Input.IsJoyButtonPressed(dev, JoyButton.DpadRight)) { activeDir = JoyButton.DpadRight; break; }
+			if (Input.IsJoyButtonPressed(dev, JoyButton.DpadLeft)) { activeDir = JoyButton.DpadLeft; break; }
+		}
+
+		if (activeDir is null)
+		{
+			_heldDpadButton = null;
+			return;
+		}
+
+		if (_heldDpadButton != activeDir)
+		{
+			_heldDpadButton = activeDir;
+			_dpadRepeatTimer = 0.36; // Initial hold delay before auto-repeat kicks in
+			return;
+		}
+
+		_dpadRepeatTimer -= delta;
+		if (_dpadRepeatTimer <= 0.0)
+		{
+			_dpadRepeatTimer = 0.105; // Smooth console-style repeat cadence
+			string action = activeDir.Value switch
+			{
+				JoyButton.DpadUp => "ui_up",
+				JoyButton.DpadDown => "ui_down",
+				JoyButton.DpadLeft => "ui_left",
+				_ => "ui_right"
+			};
+			Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
+			Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
+		}
+	}
+
+	private void OnInputModeChanged(UiInputMode mode)
+	{
+		UpdateControlsHint();
+
+		if (mode == UiInputMode.Gamepad)
+		{
+			if (_inspectorVisible && _photoCropDialog is not { Visible: true } && GetViewport().GuiGetFocusOwner() is null)
+				FocusFirstControlInActiveTab();
+		}
+		else
+		{
+			// Clear lingering gamepad focus border when user returns to Mouse/Keyboard (unless typing in LineEdit)
+			if (GetViewport().GuiGetFocusOwner() is Control focused && focused is not LineEdit)
+				focused.ReleaseFocus();
+		}
+	}
+
+	private void UpdateControlsHint()
+	{
+		bool isGamepad = InputModeManager.IsGamepad;
+		if (_controlsHintLabel is not null && IsInstanceValid(_controlsHintLabel))
+			_controlsHintLabel.Visible = !isGamepad;
+		if (_xboxHintBar is not null && IsInstanceValid(_xboxHintBar))
+			_xboxHintBar.Visible = isGamepad;
+		if (_inspectorXboxBar is not null && IsInstanceValid(_inspectorXboxBar))
+			_inspectorXboxBar.Visible = isGamepad;
+	}
+
+	private bool CloseAnyOpenCharacterDrawer()
+	{
+		if (_faceGrid is { IsOpen: true } && _faceGrid.CloseAndRefocus()) return true;
+		if (_hairGrid is { IsOpen: true } && _hairGrid.CloseAndRefocus()) return true;
+		if (_tailGrid is { IsOpen: true } && _tailGrid.CloseAndRefocus()) return true;
+		if (_facePaintGrid is { IsOpen: true } && _facePaintGrid.CloseAndRefocus()) return true;
+
+		if (_skinPalette is { IsOpen: true } && _skinPalette.CloseAndRefocus()) return true;
+		if (_hairPalette is { IsOpen: true } && _hairPalette.CloseAndRefocus()) return true;
+		if (_highlightPalette is { IsOpen: true } && _highlightPalette.CloseAndRefocus()) return true;
+		if (_eyePalette is { IsOpen: true } && _eyePalette.CloseAndRefocus()) return true;
+		if (_eyeRightPalette is { IsOpen: true } && _eyeRightPalette.CloseAndRefocus()) return true;
+		if (_lipPalette is { IsOpen: true } && _lipPalette.CloseAndRefocus()) return true;
+		if (_tattooPalette is { IsOpen: true } && _tattooPalette.CloseAndRefocus()) return true;
+		if (_facePaintPalette is { IsOpen: true } && _facePaintPalette.CloseAndRefocus()) return true;
+		return false;
+	}
+
+	public override void _UnhandledInput(InputEvent @event)
+	{
+		if (@event is not InputEventJoypadButton joy || !joy.Pressed)
+			return;
+
+		// Modal Photo Crop dialog gets priority for Xbox buttons
+		if (_photoCropDialog is { Visible: true })
+		{
+			switch (joy.ButtonIndex)
+			{
+				case JoyButton.LeftShoulder:
+					_photoCropDialog.CyclePreset(-1);
+					GetViewport().SetInputAsHandled();
+					return;
+				case JoyButton.RightShoulder:
+					_photoCropDialog.CyclePreset(1);
+					GetViewport().SetInputAsHandled();
+					return;
+				case JoyButton.B:
+					_photoCropDialog.Visible = false;
+					GetViewport().SetInputAsHandled();
+					return;
+			}
+			return;
+		}
+
+		switch (joy.ButtonIndex)
+		{
+			case JoyButton.LeftShoulder:
+			{
+				int next = (_activeTabIndex + _tabPages.Length - 1) % _tabPages.Length;
+				if (!_inspectorVisible) SetInspectorVisible(true);
+				SelectTab(next);
+				FocusFirstControlInActiveTab();
+				GetViewport().SetInputAsHandled();
+				break;
+			}
+			case JoyButton.RightShoulder:
+			{
+				int next = (_activeTabIndex + 1) % _tabPages.Length;
+				if (!_inspectorVisible) SetInspectorVisible(true);
+				SelectTab(next);
+				FocusFirstControlInActiveTab();
+				GetViewport().SetInputAsHandled();
+				break;
+			}
+			case JoyButton.X:
+				_camera?.ToggleBodyFaceFocus();
+				GetViewport().SetInputAsHandled();
+				break;
+			case JoyButton.Y:
+				SetInspectorVisible(!_inspectorVisible);
+				if (_inspectorVisible)
+					FocusFirstControlInActiveTab();
+				else
+					GetViewport().GuiReleaseFocus();
+				GetViewport().SetInputAsHandled();
+				break;
+			case JoyButton.Back:
+				TriggerCapturePrimary(quickSaveIfTransparent: true);
+				GetViewport().SetInputAsHandled();
+				break;
+			case JoyButton.Start:
+				if (_poseController?.ActiveEmoteName is not null)
+					_poseController.TogglePlayPause();
+				else
+					ToggleBorderlessFullscreen();
+				GetViewport().SetInputAsHandled();
+				break;
+			case JoyButton.RightStick:
+				_camera?.FocusFullBody();
+				GetViewport().SetInputAsHandled();
+				break;
+			case JoyButton.LeftStick:
+				_skyMode = (_skyMode + 1) % 10;
+				_skyboxOption.Select(_skyMode);
+				ApplyStudioSkybox(_skyMode);
+				GetViewport().SetInputAsHandled();
+				break;
+			case JoyButton.B:
+				if (_capturePopover is { Visible: true })
+				{
+					_capturePopover.Visible = false;
+					GetViewport().SetInputAsHandled();
+				}
+				else if (_activeTabIndex == 0 && CloseAnyOpenCharacterDrawer())
+				{
+					GetViewport().SetInputAsHandled();
+				}
+				else if (_glamourPanel is not null && _glamourPanel.CloseOpenDrawers())
+				{
+					GetViewport().SetInputAsHandled();
+				}
+				else if (_inspectorVisible)
+				{
+					SetInspectorVisible(false);
+					GetViewport().GuiReleaseFocus();
+					GetViewport().SetInputAsHandled();
+				}
+				break;
+		}
+	}
+
+	private void FocusFirstControlInActiveTab()
+	{
+		if (_activeTabIndex < 0 || _activeTabIndex >= _tabPages.Length)
+			return;
+
+		var first = FindFirstFocusable(_tabPages[_activeTabIndex]);
+		first?.GrabFocus();
+	}
+
+	private static Control? FindFirstFocusable(Node root)
+	{
+		foreach (Node child in root.GetChildren())
+		{
+			if (child is Control ctrl && ctrl.Visible)
+			{
+				if (ctrl.FocusMode == FocusModeEnum.All &&
+				    ctrl is not ScrollContainer &&
+				    ctrl is not PanelContainer &&
+				    ctrl is not VBoxContainer &&
+				    ctrl is not HBoxContainer &&
+				    ctrl is not MarginContainer &&
+				    ctrl is not GridContainer &&
+				    !(ctrl is BaseButton { Disabled: true }))
+				{
+					return ctrl;
+				}
+
+				var nested = FindFirstFocusable(ctrl);
+				if (nested is not null)
+					return nested;
+			}
+		}
+		return null;
+	}
+
+	private void SwitchLanguage(string langCode)
+	{
+		if (string.Equals(L.CurrentLanguage, langCode, StringComparison.OrdinalIgnoreCase))
+			return;
+
+		L.SetLanguage(langCode);
+		_appSettings.Language = L.CurrentLanguage;
+		AppSettingsService.Save(_appSettings);
+
+		RebuildHudForLanguage();
+	}
+
+	private void RebuildHudForLanguage()
+	{
+		bool captureTransp = _captureTransparentCheck?.ButtonPressed ?? false;
+		bool captureHiRes = _captureHiResCheck?.ButtonPressed ?? true;
+
+		if (_hudRoot is not null && IsInstanceValid(_hudRoot))
+		{
+			RemoveChild(_hudRoot);
+			_hudRoot.QueueFree();
+		}
+
+		BuildHud();
+		_captureTransparentCheck!.ButtonPressed = captureTransp;
+		_captureHiResCheck!.ButtonPressed = captureHiRes;
+
+		SelectTab(_activeTabIndex);
+		SetInspectorVisible(_inspectorVisible);
+		_skyboxOption.Select(_skyMode);
+		ApplyStudioSkybox(_skyMode);
+		UpdateControlsHint();
+
+		if (_loadedGameDir is not null && _catalog is not null && _palettes is not null &&
+		    _equipment is not null && _emotes is not null && _splineDecoder is not null && _gmp is not null)
+		{
+			_pathLabel.Text = _loadedGameDir;
+			_pathLabel.TooltipText = _loadedGameDir;
+
+			_glamourPanel.Initialize(_equipment, _catalog, _state, _gmp);
+			_poseEmotePanel.Initialize(_emotes, _catalog, _splineDecoder, _poseController);
+			_pluginsPanel.Initialize(_appSettings, _state, _catalog, _palettes, _equipment, applyVfsOnInit: false);
+
+			RefreshPresetList();
+			RefreshCatalogAndPalettes();
+			SyncCharacterUiFromState();
+			_glamourPanel.RefreshFromState();
+			_poseEmotePanel.UpdateSkeleton(_lastSkeleton, _lastRaceCode);
+			_statusLabel.Text = L.T("tab.character.title");
+		}
+		else
+		{
+			_pathLabel.Text = L.T("app.not_detected");
+			_statusLabel.Text = L.T("app.not_detected.hint");
 		}
 	}
 
@@ -203,13 +548,17 @@ public partial class MainController : Control
 				_capturePopover.Visible = false;
 				GetViewport().SetInputAsHandled();
 			}
+			else if (_glamourPanel is not null && _glamourPanel.CloseOpenDrawers())
+			{
+				GetViewport().SetInputAsHandled();
+			}
 		}
 	}
 
-	private void BuildUI()
+	private void BuildStudioViewport()
 	{
 		// =====================================================================
-		// 1. FULL-BLEED 3D STUDIO VIEWPORT (100% OF WINDOW)
+		// 1. FULL-BLEED 3D STUDIO VIEWPORT (100% OF WINDOW — BUILT ONCE)
 		// =====================================================================
 		_subContainer = new SubViewportContainer
 		{
@@ -230,6 +579,13 @@ public partial class MainController : Control
 		_subContainer.AddChild(_subViewport);
 
 		BuildStudioScene(_subViewport);
+	}
+
+	private void BuildHud()
+	{
+		_hudRoot = new Control { MouseFilter = MouseFilterEnum.Ignore };
+		_hudRoot.SetAnchorsPreset(LayoutPreset.FullRect);
+		AddChild(_hudRoot);
 
 		// =====================================================================
 		// 2. TOP-LEFT FLOATING HEADER (BREADCRUMB + GAME FOLDER)
@@ -240,7 +596,7 @@ public partial class MainController : Control
 		topLeftPill.AnchorTop = 0f;
 		topLeftPill.OffsetLeft = 18;
 		topLeftPill.OffsetTop = 14;
-		AddChild(topLeftPill);
+		_hudRoot.AddChild(topLeftPill);
 
 		var topLeftRow = new HBoxContainer();
 		topLeftRow.AddThemeConstantOverride("separation", 10);
@@ -257,13 +613,13 @@ public partial class MainController : Control
 		titleCol.AddThemeConstantOverride("separation", 0);
 		_breadcrumbLabel = new Label
 		{
-			Text = "XIV CHAR VIEWER  /  PERSONAGEM",
+			Text = $"XIV CHAR VIEWER  /  {L.T("tab.character.title")}",
 			Modulate = Colors.White
 		};
 		_breadcrumbLabel.AddThemeFontSizeOverride("font_size", 13);
 		_pathLabel = new Label
 		{
-			Text = "Detectando FFXIV...",
+			Text = L.T("app.detecting"),
 			CustomMinimumSize = new Vector2(180, 0),
 			ClipText = true,
 			TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
@@ -276,8 +632,9 @@ public partial class MainController : Control
 
 		var folderBtn = new Button
 		{
-			Text = "Pasta FFXIV",
-			TooltipText = "Selecionar pasta de instalação do Final Fantasy XIV (Somente Leitura)"
+			Text = L.T("app.game_folder"),
+			TooltipText = L.T("app.game_folder.tip"),
+			FocusMode = FocusModeEnum.Click
 		};
 		folderBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(folderBtn);
@@ -285,7 +642,7 @@ public partial class MainController : Control
 		topLeftRow.AddChild(folderBtn);
 
 		// =====================================================================
-		// 3. TOP-RIGHT FLOATING STUDIO TOOLBAR (CAMERA, LIGHT, BACKDROP, FULLSCREEN)
+		// 3. TOP-RIGHT FLOATING STUDIO TOOLBAR (CAMERA, LIGHT, BACKDROP, LANG, FULLSCREEN)
 		// =====================================================================
 		var topRightPill = new PanelContainer();
 		topRightPill.AddThemeStyleboxOverride("panel", XivTheme.CreateHudPillBox());
@@ -295,25 +652,26 @@ public partial class MainController : Control
 		topRightPill.GrowHorizontal = GrowDirection.Begin;
 		topRightPill.OffsetRight = -18;
 		topRightPill.OffsetTop = 14;
-		AddChild(topRightPill);
+		_hudRoot.AddChild(topRightPill);
 
 		var topBarRow = new HBoxContainer();
 		topBarRow.AddThemeConstantOverride("separation", 6);
 		topRightPill.AddChild(topBarRow);
 
-		var bodyCamBtn = new Button { Text = "Corpo", TooltipText = "Enquadrar corpo inteiro" };
+		topBarRow.AddChild(XboxGlyph.CreateAutoVisible(XboxButtonGlyph.X, 18f));
+		var bodyCamBtn = new Button { Text = L.T("cam.body"), TooltipText = L.T("cam.body.tip"), FocusMode = FocusModeEnum.Click };
 		bodyCamBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(bodyCamBtn);
 		bodyCamBtn.Pressed += () => _camera.FocusFullBody();
 		topBarRow.AddChild(bodyCamBtn);
 
-		var faceCamBtn = new Button { Text = "Rosto", TooltipText = "Focar câmera no rosto" };
+		var faceCamBtn = new Button { Text = L.T("cam.face"), TooltipText = L.T("cam.face.tip"), FocusMode = FocusModeEnum.Click };
 		faceCamBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(faceCamBtn);
 		faceCamBtn.Pressed += () => _camera.FocusFace();
 		topBarRow.AddChild(faceCamBtn);
 
-		var lightLbl = new Label { Text = "Luz", Modulate = XivTheme.TextMuted };
+		var lightLbl = new Label { Text = L.T("cam.light"), Modulate = XivTheme.TextMuted };
 		lightLbl.AddThemeFontSizeOverride("font_size", 11);
 		topBarRow.AddChild(lightLbl);
 
@@ -322,72 +680,99 @@ public partial class MainController : Control
 			MinValue = 0.45,
 			MaxValue = 1.55,
 			Step = 0.05,
-			Value = 0.92,
-			CustomMinimumSize = new Vector2(82, 0),
+			Value = _studioExposure,
+			CustomMinimumSize = new Vector2(74, 0),
 			SizeFlagsVertical = SizeFlags.ShrinkCenter,
-			TooltipText = "Exposição da iluminação do estúdio"
+			TooltipText = L.T("cam.light.tip"),
+			FocusMode = FocusModeEnum.Click
 		};
 		lightSlider.ValueChanged += val =>
 		{
+			_studioExposure = (float)val;
 			if (_studioEnv is not null)
-				_studioEnv.TonemapExposure = (float)val;
+				_studioEnv.TonemapExposure = _studioExposure;
 		};
 		topBarRow.AddChild(lightSlider);
 
+		topBarRow.AddChild(XboxGlyph.CreateAutoVisible(XboxButtonGlyph.L3, 18f));
 		_skyboxOption = new OptionButton
 		{
 			ClipText = true,
 			FitToLongestItem = false,
-			CustomMinimumSize = new Vector2(158, 0),
-			TooltipText = "Selecionar cenário / skybox e iluminação do estúdio"
+			CustomMinimumSize = new Vector2(146, 0),
+			TooltipText = L.T("cam.skybox.tip"),
+			FocusMode = FocusModeEnum.Click
 		};
 		_skyboxOption.AddThemeFontSizeOverride("font_size", 11);
-		_skyboxOption.AddItem("Estúdio Claro", 0);
-		_skyboxOption.AddItem("Estúdio Escuro", 1);
-		_skyboxOption.AddItem("Etéreo (Criador FFXIV)", 2);
-		_skyboxOption.AddItem("Pôr do Sol (Costa del Sol)", 3);
-		_skyboxOption.AddItem("Luar (Ishgard)", 4);
-		_skyboxOption.AddItem("Céu Pastel (Elpis)", 5);
-		_skyboxOption.AddItem("Preto Infinito (Spotlight)", 6);
-		_skyboxOption.AddItem("Estúdio Quente (Creme)", 7);
-		_skyboxOption.AddItem("Chroma Key (Verde)", 8);
-		_skyboxOption.AddItem("Chroma Key (Branco)", 9);
+		for (int s = 0; s <= 9; s++)
+			_skyboxOption.AddItem(L.T($"sky.{s}"), s);
 		_skyboxOption.Select(_skyMode);
 		_skyboxOption.ItemSelected += idx => ApplyStudioSkybox((int)idx);
 		topBarRow.AddChild(_skyboxOption);
 
 		_gridToggleBtn = new Button
 		{
-			Text = "Grade",
-			TooltipText = "Mostrar/ocultar grade arquitetônica do fundo e do chão"
+			Text = L.T("cam.grid"),
+			TooltipText = L.T("cam.grid.tip"),
+			FocusMode = FocusModeEnum.Click
 		};
 		_gridToggleBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(_gridToggleBtn, highlighted: _showStudioGrid);
 		_gridToggleBtn.Pressed += ToggleStudioGrid;
 		topBarRow.AddChild(_gridToggleBtn);
 
+		topBarRow.AddChild(XboxGlyph.CreateAutoVisible(XboxButtonGlyph.View, 18f));
 		_captureBtn = new Button
 		{
-			Text = "📷 Foto",
-			TooltipText = "Capturar PNG da personagem (com ou sem fundo, até 2× resolução) — F12: Captura Rápida"
+			Text = L.T("cam.photo"),
+			TooltipText = L.T("cam.photo.tip"),
+			FocusMode = FocusModeEnum.Click
 		};
 		_captureBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(_captureBtn, highlighted: true);
 		_captureBtn.Pressed += ToggleCapturePopover;
 		topBarRow.AddChild(_captureBtn);
 
+		_languageOption = new OptionButton
+		{
+			ClipText = true,
+			FitToLongestItem = false,
+			CustomMinimumSize = new Vector2(92, 0),
+			TooltipText = L.T("app.lang.tip"),
+			FocusMode = FocusModeEnum.Click
+		};
+		_languageOption.AddThemeFontSizeOverride("font_size", 11);
+		int selectedLangIdx = 0;
+		for (int li = 0; li < L.SupportedLanguages.Length; li++)
+		{
+			var (code, nativeName) = L.SupportedLanguages[li];
+			_languageOption.AddItem(nativeName, li);
+			if (string.Equals(code, L.CurrentLanguage, StringComparison.OrdinalIgnoreCase))
+				selectedLangIdx = li;
+		}
+		_languageOption.Select(selectedLangIdx);
+		_languageOption.ItemSelected += idx =>
+		{
+			int i = (int)idx;
+			if (i >= 0 && i < L.SupportedLanguages.Length)
+				SwitchLanguage(L.SupportedLanguages[i].Code);
+		};
+		topBarRow.AddChild(_languageOption);
+
+		topBarRow.AddChild(XboxGlyph.CreateAutoVisible(XboxButtonGlyph.Menu, 18f));
 		_fullscreenBtn = new Button
 		{
-			Text = "⛶ Tela Cheia",
-			TooltipText = "Alternar Tela Cheia em Janela (Borderless) — Atalho: F11"
+			Text = _isBorderlessFullscreen ? L.T("cam.windowed") : L.T("cam.fullscreen"),
+			TooltipText = L.T("cam.fullscreen.tip"),
+			FocusMode = FocusModeEnum.Click
 		};
 		_fullscreenBtn.AddThemeFontSizeOverride("font_size", 11);
-		XivTheme.StylePillActionButton(_fullscreenBtn);
+		XivTheme.StylePillActionButton(_fullscreenBtn, highlighted: _isBorderlessFullscreen);
 		_fullscreenBtn.Pressed += ToggleBorderlessFullscreen;
 		topBarRow.AddChild(_fullscreenBtn);
 
 		// =====================================================================
-		// 4. RIGHT-EDGE VERTICAL NAVIGATION RAIL (PERSONAGEM / ROUPAS / ANIMAÇÕES)
+		// 4. RIGHT-EDGE VERTICAL NAVIGATION RAIL
 		// =====================================================================
 		var railVBox = new VBoxContainer
 		{
@@ -397,22 +782,27 @@ public partial class MainController : Control
 			AnchorBottom = 0.5f,
 			OffsetLeft = -88,
 			OffsetRight = 0,
-			OffsetTop = -205,
-			OffsetBottom = 205
+			OffsetTop = -230,
+			OffsetBottom = 230
 		};
 		railVBox.AddThemeConstantOverride("separation", 6);
-		AddChild(railVBox);
+		_hudRoot.AddChild(railVBox);
 
-		_railCharBtn = CreateRailButton("◈\nPersonagem", "Customizar Raça, Rosto, Cabelo e Cores (Tecla 1)", 0);
-		_railGearBtn = CreateRailButton("❖\nRoupas", "Glamour, Facewear, /visor e Tinturas 2 Canais (Tecla 2)", 1);
-		_railAnimBtn = CreateRailButton("▶\nAnimações", "Emotes, Expressões Faciais e Poses 3D (Tecla 3)", 2);
-		_railPluginsBtn = CreateRailButton("✦\nPlugins", "Integração Glamourer e Penumbra Mods (Tecla 4)", 3);
+		var lbWrap = new CenterContainer();
+		lbWrap.AddChild(XboxGlyph.CreateAutoVisible(XboxButtonGlyph.LB, 19f));
+		railVBox.AddChild(lbWrap);
+
+		_railCharBtn = CreateRailButton(L.T("tab.character.rail"), L.T("tab.character.tip"), 0);
+		_railGearBtn = CreateRailButton(L.T("tab.glamour.rail"), L.T("tab.glamour.tip"), 1);
+		_railAnimBtn = CreateRailButton(L.T("tab.anim.rail"), L.T("tab.anim.tip"), 2);
+		_railPluginsBtn = CreateRailButton(L.T("tab.plugins.rail"), L.T("tab.plugins.tip"), 3);
 
 		_railToggleBtn = new Button
 		{
-			Text = "▸\nOcultar",
+			Text = _inspectorVisible ? L.T("rail.hide") : L.T("rail.show"),
 			CustomMinimumSize = new Vector2(88, 48),
-			TooltipText = "Ocultar / Mostrar painel lateral (Atalho: Tab)"
+			TooltipText = L.T("rail.toggle.tip"),
+			FocusMode = FocusModeEnum.Click
 		};
 		_railToggleBtn.AddThemeFontSizeOverride("font_size", 10);
 		XivTheme.StyleRailButton(_railToggleBtn, active: false);
@@ -422,11 +812,19 @@ public partial class MainController : Control
 		railVBox.AddChild(_railGearBtn);
 		railVBox.AddChild(_railAnimBtn);
 		railVBox.AddChild(_railPluginsBtn);
-		railVBox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 8) });
+
+		var rbWrap = new CenterContainer();
+		rbWrap.AddChild(XboxGlyph.CreateAutoVisible(XboxButtonGlyph.RB, 19f));
+		railVBox.AddChild(rbWrap);
+
+		railVBox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 4) });
+		var yWrap = new CenterContainer();
+		yWrap.AddChild(XboxGlyph.CreateAutoVisible(XboxButtonGlyph.Y, 18f));
+		railVBox.AddChild(yWrap);
 		railVBox.AddChild(_railToggleBtn);
 
 		// =====================================================================
-		// 5. FLOATING RIGHT INSPECTOR DRAWER (TRANSLUCENT CHARCOAL GLASS)
+		// 5. FLOATING RIGHT INSPECTOR DRAWER
 		// =====================================================================
 		_inspectorDrawer = new PanelContainer
 		{
@@ -441,7 +839,7 @@ public partial class MainController : Control
 			ClipContents = true
 		};
 		_inspectorDrawer.AddThemeStyleboxOverride("panel", XivTheme.CreateInspectorDrawerBox());
-		AddChild(_inspectorDrawer);
+		_hudRoot.AddChild(_inspectorDrawer);
 
 		var drawerRoot = new VBoxContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
 		drawerRoot.AddThemeConstantOverride("separation", 8);
@@ -457,7 +855,7 @@ public partial class MainController : Control
 		});
 		_drawerTitleLabel = new Label
 		{
-			Text = "PERSONAGEM",
+			Text = L.T("tab.character.title"),
 			SizeFlagsHorizontal = SizeFlags.ExpandFill,
 			Modulate = XivTheme.TextGold
 		};
@@ -466,7 +864,7 @@ public partial class MainController : Control
 		drawerRoot.AddChild(drawerHeader);
 		drawerRoot.AddChild(new HSeparator());
 
-		// Content stack (3 pages toggled cleanly by the side rail!)
+		// Content stack (4 pages toggled cleanly by the side rail!)
 		var contentStack = new Control
 		{
 			SizeFlagsVertical = SizeFlags.ExpandFill,
@@ -489,9 +887,20 @@ public partial class MainController : Control
 
 		drawerRoot.AddChild(new HSeparator());
 
+		// Xbox Series quick navigation strip inside Inspector footer (auto-visible only in Gamepad mode)
+		_inspectorXboxBar = new HBoxContainer
+		{
+			Visible = InputModeManager.IsGamepad
+		};
+		_inspectorXboxBar.AddThemeConstantOverride("separation", 12);
+		_inspectorXboxBar.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.DPad, L.T("gp.nav"), 17f, 11));
+		_inspectorXboxBar.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.A, L.T("gp.select"), 17f, 11));
+		_inspectorXboxBar.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.B, L.T("gp.back"), 17f, 11));
+		drawerRoot.AddChild(_inspectorXboxBar);
+
 		_statusLabel = new Label
 		{
-			Text = "Inicializando...",
+			Text = L.T("app.initializing"),
 			AutowrapMode = TextServer.AutowrapMode.WordSmart,
 			Modulate = XivTheme.TextMuted
 		};
@@ -499,7 +908,7 @@ public partial class MainController : Control
 		drawerRoot.AddChild(_statusLabel);
 
 		// =====================================================================
-		// 6. BOTTOM-LEFT CONTROLS HINT PILL
+		// 6. BOTTOM-LEFT ADAPTIVE CONTROLS HINT PILL (DESKTOP/TOUCH vs XBOX SERIES)
 		// =====================================================================
 		var hintPill = new PanelContainer();
 		hintPill.AddThemeStyleboxOverride("panel", XivTheme.CreateHudPillBox());
@@ -509,15 +918,34 @@ public partial class MainController : Control
 		hintPill.GrowVertical = GrowDirection.Begin;
 		hintPill.OffsetLeft = 18;
 		hintPill.OffsetBottom = -14;
-		AddChild(hintPill);
+		_hudRoot.AddChild(hintPill);
 
-		var hint = new Label
+		var hintStack = new HBoxContainer();
+		hintPill.AddChild(hintStack);
+
+		_controlsHintLabel = new Label
 		{
-			Text = "Arraste Esq.: Girar   •   Arraste Dir.: Mover   •   Scroll: Zoom   •   F11: Tela Cheia   •   F12: Foto   •   Tab: Ocultar Painel",
+			Text = L.T("hint.desktop"),
+			Visible = !InputModeManager.IsGamepad,
 			Modulate = new Color(0.90f, 0.92f, 0.95f, 0.90f)
 		};
-		hint.AddThemeFontSizeOverride("font_size", 11);
-		hintPill.AddChild(hint);
+		_controlsHintLabel.AddThemeFontSizeOverride("font_size", 11);
+		hintStack.AddChild(_controlsHintLabel);
+
+		_xboxHintBar = new HBoxContainer
+		{
+			Visible = InputModeManager.IsGamepad
+		};
+		_xboxHintBar.AddThemeConstantOverride("separation", 11);
+		_xboxHintBar.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.LS, L.T("gp.move"), 18f, 11));
+		_xboxHintBar.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.RS, L.T("gp.orbit"), 18f, 11));
+		_xboxHintBar.AddChild(XboxGlyph.CreateDualPrompt(XboxButtonGlyph.LT, XboxButtonGlyph.RT, L.T("gp.zoom"), 17f, 11));
+		_xboxHintBar.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.DPad, L.T("gp.nav"), 18f, 11));
+		_xboxHintBar.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.A, L.T("gp.select"), 18f, 11));
+		_xboxHintBar.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.B, L.T("gp.back"), 18f, 11));
+		_xboxHintBar.AddChild(XboxGlyph.CreateDualPrompt(XboxButtonGlyph.LB, XboxButtonGlyph.RB, L.T("gp.tabs"), 17f, 11));
+		_xboxHintBar.AddChild(XboxGlyph.CreatePrompt(XboxButtonGlyph.R3, L.T("gp.reset"), 18f, 11));
+		hintStack.AddChild(_xboxHintBar);
 
 		// Floating Photo Capture Popover (anchored neatly beneath top-right toolbar)
 		_capturePopover = new PanelContainer
@@ -532,7 +960,7 @@ public partial class MainController : Control
 			CustomMinimumSize = new Vector2(288, 0)
 		};
 		_capturePopover.AddThemeStyleboxOverride("panel", XivTheme.CreateInspectorDrawerBox());
-		AddChild(_capturePopover);
+		_hudRoot.AddChild(_capturePopover);
 
 		var capVbox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
 		capVbox.AddThemeConstantOverride("separation", 8);
@@ -541,7 +969,7 @@ public partial class MainController : Control
 		var capHeader = new HBoxContainer();
 		var capTitle = new Label
 		{
-			Text = "CAPTURAR FOTO (PNG SEM HUD)",
+			Text = L.T("photo.title"),
 			SizeFlagsHorizontal = SizeFlags.ExpandFill,
 			Modulate = XivTheme.TextGold
 		};
@@ -556,7 +984,7 @@ public partial class MainController : Control
 
 		_captureTransparentCheck = new CheckBox
 		{
-			Text = "Fundo transparente (só personagem)",
+			Text = L.T("photo.transparent"),
 			ButtonPressed = false,
 			ClipText = true,
 			SizeFlagsHorizontal = SizeFlags.ExpandFill
@@ -566,7 +994,7 @@ public partial class MainController : Control
 
 		_captureHiResCheck = new CheckBox
 		{
-			Text = "Alta qualidade (2× resolução do canvas)",
+			Text = L.T("photo.hires"),
 			ButtonPressed = true,
 			ClipText = true,
 			SizeFlagsHorizontal = SizeFlags.ExpandFill
@@ -576,7 +1004,7 @@ public partial class MainController : Control
 
 		_captureResLabel = new Label
 		{
-			Text = "Saída: —",
+			Text = "—",
 			Modulate = XivTheme.TextMuted,
 			ClipText = true
 		};
@@ -589,9 +1017,9 @@ public partial class MainController : Control
 
 		_capturePrimaryBtn = new Button
 		{
-			Text = "Prévia & Recorte...",
+			Text = L.T("photo.preview_crop"),
 			SizeFlagsHorizontal = SizeFlags.ExpandFill,
-			TooltipText = "Capturar foto e abrir prévia para escolher o recorte do canvas"
+			TooltipText = L.T("photo.preview_crop.tip")
 		};
 		_capturePrimaryBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(_capturePrimaryBtn, highlighted: true);
@@ -600,9 +1028,9 @@ public partial class MainController : Control
 
 		_captureQuickBtn = new Button
 		{
-			Text = "Salvar Rápido",
+			Text = L.T("photo.quick_save"),
 			Visible = false,
-			TooltipText = "Salva direto na pasta Imagens\\XivCharViewer com recorte automático (Atalho: F12)"
+			TooltipText = L.T("photo.quick_save.tip")
 		};
 		_captureQuickBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(_captureQuickBtn);
@@ -611,9 +1039,9 @@ public partial class MainController : Control
 
 		var openPhotosDirBtn = new Button
 		{
-			Text = "Abrir Pasta de Fotos",
+			Text = L.T("photo.open_folder"),
 			SizeFlagsHorizontal = SizeFlags.ExpandFill,
-			TooltipText = "Abrir pasta Imagens\\XivCharViewer no Windows Explorer"
+			TooltipText = L.T("photo.open_folder.tip")
 		};
 		openPhotosDirBtn.AddThemeFontSizeOverride("font_size", 11);
 		openPhotosDirBtn.Pressed += () =>
@@ -634,15 +1062,15 @@ public partial class MainController : Control
 			string path = Path.Combine(dir, BuildDefaultPhotoFileName(transparent: false));
 			SaveImageToPath(croppedImg, path, transparentBg: false);
 		};
-		AddChild(_photoCropDialog);
+		_hudRoot.AddChild(_photoCropDialog);
 
 		// Save Photo PNG file dialog
 		_savePhotoDialog = new FileDialog
 		{
-			Title = "Salvar Foto da Personagem (PNG)",
+			Title = L.T("photo.save_dialog"),
 			Access = FileDialog.AccessEnum.Filesystem,
 			FileMode = FileDialog.FileModeEnum.SaveFile,
-			Filters = ["*.png ; Imagem PNG (*.png)"],
+			Filters = ["*.png ; PNG (*.png)"],
 			UseNativeDialog = true
 		};
 		_savePhotoDialog.FileSelected += path =>
@@ -653,44 +1081,44 @@ public partial class MainController : Control
 				_pendingSaveImage = null;
 			}
 		};
-		AddChild(_savePhotoDialog);
+		_hudRoot.AddChild(_savePhotoDialog);
 
 		// Folder picker dialog
 		_folderDialog = new FileDialog
 		{
-			Title = "Selecione a pasta FINAL FANTASY XIV Online",
+			Title = L.T("app.select_ffxiv_title"),
 			Access = FileDialog.AccessEnum.Filesystem,
 			FileMode = FileDialog.FileModeEnum.OpenDir,
 			UseNativeDialog = true
 		};
 		_folderDialog.DirSelected += InitializeGameData;
-		AddChild(_folderDialog);
+		_hudRoot.AddChild(_folderDialog);
 
 		// Character preset (.dat) file picker dialog (read-only)
 		_presetFileDialog = new FileDialog
 		{
-			Title = "Importar Preset de Personagem do FFXIV (FFXIV_CHARA_XX.dat)",
+			Title = L.T("char.presets.open_dialog"),
 			Access = FileDialog.AccessEnum.Filesystem,
 			FileMode = FileDialog.FileModeEnum.OpenFile,
-			Filters = ["*.dat ; Presets de Personagem FFXIV (*.dat)"],
+			Filters = ["*.dat ; FFXIV Character Preset (*.dat)"],
 			UseNativeDialog = true
 		};
 		_presetFileDialog.FileSelected += ImportPresetFromFile;
-		AddChild(_presetFileDialog);
+		_hudRoot.AddChild(_presetFileDialog);
 
 		// Export official FFXIV Character Preset (.dat) dialog
 		_savePresetFileDialog = new FileDialog
 		{
-			Title = "Exportar Preset de Personagem do FFXIV (FFXIV_CHARA_XX.dat)",
+			Title = L.T("char.presets.save_dialog"),
 			Access = FileDialog.AccessEnum.Filesystem,
 			FileMode = FileDialog.FileModeEnum.SaveFile,
-			Filters = ["*.dat ; Presets de Personagem FFXIV (*.dat)"],
+			Filters = ["*.dat ; FFXIV Character Preset (*.dat)"],
 			UseNativeDialog = true
 		};
 		_savePresetFileDialog.FileSelected += ExportPresetToFile;
-		AddChild(_savePresetFileDialog);
+		_hudRoot.AddChild(_savePresetFileDialog);
 
-		SelectTab(0);
+		SelectTab(_activeTabIndex);
 	}
 
 	private Button CreateRailButton(string text, string tooltip, int tabIndex)
@@ -699,7 +1127,8 @@ public partial class MainController : Control
 		{
 			Text = text,
 			CustomMinimumSize = new Vector2(88, 72),
-			TooltipText = tooltip
+			TooltipText = tooltip,
+			FocusMode = FocusModeEnum.Click
 		};
 		btn.AddThemeFontSizeOverride("font_size", 11);
 		btn.Pressed += () =>
@@ -724,10 +1153,10 @@ public partial class MainController : Control
 
 		string tabTitle = _activeTabIndex switch
 		{
-			0 => "PERSONAGEM",
-			1 => "ROUPAS / GLAMOUR",
-			2 => "ANIMAÇÕES & POSES",
-			_ => "PLUGINS (GLAMOURER / PENUMBRA)"
+			0 => L.T("tab.character.title"),
+			1 => L.T("tab.glamour.title"),
+			2 => L.T("tab.anim.title"),
+			_ => L.T("tab.plugins.title")
 		};
 		_drawerTitleLabel.Text = tabTitle;
 		_breadcrumbLabel.Text = $"XIV CHAR VIEWER  /  {tabTitle}";
@@ -737,7 +1166,7 @@ public partial class MainController : Control
 	{
 		_inspectorVisible = visible;
 		_inspectorDrawer.Visible = visible;
-		_railToggleBtn.Text = visible ? "▸\nOcultar" : "◂\nPainel";
+		_railToggleBtn.Text = visible ? L.T("rail.hide") : L.T("rail.show");
 
 		XivTheme.StyleRailButton(_railCharBtn, _activeTabIndex == 0 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railGearBtn, _activeTabIndex == 1 && _inspectorVisible);
@@ -756,13 +1185,13 @@ public partial class MainController : Control
 		{
 			// In Godot 4 on Windows, WindowMode.Fullscreen is Borderless Windowed Fullscreen (instant Alt-Tab!)
 			DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
-			_fullscreenBtn.Text = "🗗 Janela";
+			_fullscreenBtn.Text = L.T("cam.windowed");
 			XivTheme.StylePillActionButton(_fullscreenBtn, highlighted: true);
 		}
 		else
 		{
 			DisplayServer.WindowSetMode(DisplayServer.WindowMode.Maximized);
-			_fullscreenBtn.Text = "⛶ Tela Cheia";
+			_fullscreenBtn.Text = L.T("cam.fullscreen");
 			XivTheme.StylePillActionButton(_fullscreenBtn, highlighted: false);
 		}
 	}
@@ -783,15 +1212,13 @@ public partial class MainController : Control
 		int h = Math.Min(baseSize.Y * scale, 4320);
 		bool transp = _captureTransparentCheck.ButtonPressed;
 
-		_capturePrimaryBtn.Text = transp ? "Salvar PNG..." : "Prévia & Recorte...";
-		_capturePrimaryBtn.TooltipText = transp
-			? "Renderiza só a personagem com recorte automático e escolhe onde salvar"
-			: "Renderiza com skybox e abre a prévia para escolher o canvas antes de exportar";
+		_capturePrimaryBtn.Text = transp ? L.T("photo.export_png") : L.T("photo.preview_crop");
+		_capturePrimaryBtn.TooltipText = transp ? L.T("photo.export_png.tip") : L.T("photo.preview_crop.tip");
 		_captureQuickBtn.Visible = transp;
 
 		_captureResLabel.Text = transp
-			? $"Render: {w} × {h} px • Recorte automático na personagem"
-			: $"Render: {w} × {h} px • Abre prévia de recorte do canvas";
+			? L.F("photo.out_transparent", w, h)
+			: L.F("photo.out_bg", w, h);
 	}
 
 	private static string GetDefaultPhotosDirectory() =>
@@ -833,12 +1260,12 @@ public partial class MainController : Control
 		Error err = img.SavePng(outputPath);
 		if (err == Error.Ok)
 		{
-			string bgLabel = transparentBg ? "transparente recortado" : "com skybox";
-			_statusLabel.Text = $"📸 Foto salva ({img.GetWidth()}×{img.GetHeight()}, {bgLabel}): {Path.GetFileName(outputPath)}";
+			string bgLabel = transparentBg ? L.T("photo.bg_transparent") : L.T("photo.bg_skybox");
+			_statusLabel.Text = L.F("photo.saved", img.GetWidth(), img.GetHeight(), bgLabel, Path.GetFileName(outputPath));
 		}
 		else
 		{
-			_statusLabel.Text = $"Erro ao salvar PNG ({err}): {outputPath}";
+			_statusLabel.Text = L.F("photo.save_error", err, outputPath);
 		}
 	}
 
@@ -1134,7 +1561,8 @@ public partial class MainController : Control
 		var charScroll = new ScrollContainer
 		{
 			SizeFlagsVertical = SizeFlags.ExpandFill,
-			HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+			HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+			FollowFocus = true
 		};
 
 		var charPad = new MarginContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -1174,7 +1602,7 @@ public partial class MainController : Control
 
 		var presetTitle = new Label
 		{
-			Text = "Presets do Criador do FFXIV (.dat)",
+			Text = L.T("char.presets.title"),
 			Modulate = XivTheme.TextGold
 		};
 		presetTitle.AddThemeFontSizeOverride("font_size", 12);
@@ -1182,7 +1610,7 @@ public partial class MainController : Control
 
 		_presetInfoLabel = new Label
 		{
-			Text = "Procurando presets salvos no PC...",
+			Text = L.T("char.presets.searching"),
 			Modulate = XivTheme.TextMuted,
 			ClipText = true,
 			TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
@@ -1204,9 +1632,9 @@ public partial class MainController : Control
 
 		_importPresetBtn = new Button
 		{
-			Text = "Importar Preset",
+			Text = L.T("char.presets.import"),
 			SizeFlagsHorizontal = SizeFlags.ExpandFill,
-			TooltipText = "Carregar todas as customizações de rosto, corpo, cabelo e cores deste preset do FFXIV"
+			TooltipText = L.T("char.presets.import.tip")
 		};
 		_importPresetBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(_importPresetBtn, highlighted: true);
@@ -1217,7 +1645,7 @@ public partial class MainController : Control
 		{
 			Text = "↻",
 			CustomMinimumSize = new Vector2(32, 0),
-			TooltipText = "Atualizar lista de presets salvos do FFXIV"
+			TooltipText = L.T("char.presets.refresh.tip")
 		};
 		refreshPresetBtn.AddThemeFontSizeOverride("font_size", 12);
 		XivTheme.StylePillActionButton(refreshPresetBtn);
@@ -1226,8 +1654,8 @@ public partial class MainController : Control
 
 		var browsePresetBtn = new Button
 		{
-			Text = "Abrir .dat...",
-			TooltipText = "Selecionar manualmente qualquer arquivo FFXIV_CHARA_XX.dat"
+			Text = L.T("char.presets.open_dat"),
+			TooltipText = L.T("char.presets.open_dat.tip")
 		};
 		browsePresetBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(browsePresetBtn);
@@ -1241,9 +1669,9 @@ public partial class MainController : Control
 
 		var exportPresetBtn = new Button
 		{
-			Text = "Exportar .dat...",
+			Text = L.T("char.presets.export_dat"),
 			SizeFlagsHorizontal = SizeFlags.ExpandFill,
-			TooltipText = "Salvar aparência atual como arquivo oficial FFXIV_CHARA_XX.dat compatível com o Criador do FFXIV"
+			TooltipText = L.T("char.presets.export_dat.tip")
 		};
 		exportPresetBtn.AddThemeFontSizeOverride("font_size", 11);
 		XivTheme.StylePillActionButton(exportPresetBtn);
@@ -1256,7 +1684,7 @@ public partial class MainController : Control
 		};
 		presetVbox.AddChild(exportPresetBtn);
 
-		vbox.AddChild(MakeSectionLabel("Raça / Clã e Corpo"));
+		vbox.AddChild(MakeSectionLabel(L.T("char.sec.race_body")));
 		_clanOption = new OptionButton { ClipText = true, FitToLongestItem = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
 		foreach (XivClan clan in Enum.GetValues<XivClan>())
 			_clanOption.AddItem(FormatClanName(clan), (int)clan);
@@ -1265,35 +1693,35 @@ public partial class MainController : Control
 		vbox.AddChild(_clanOption);
 
 		_genderOption = new OptionButton { ClipText = true, FitToLongestItem = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
-		_genderOption.AddItem("Masculino", (int)XivGender.Male);
-		_genderOption.AddItem("Feminino", (int)XivGender.Female);
+		_genderOption.AddItem(L.T("char.gender.male"), (int)XivGender.Male);
+		_genderOption.AddItem(L.T("char.gender.female"), (int)XivGender.Female);
 		_genderOption.Select(_genderOption.GetItemIndex((int)_state.Gender));
 		_genderOption.ItemSelected += OnClanOrGenderChanged;
 		vbox.AddChild(_genderOption);
 
-		// Live Body Proportions (Altura, Busto, Tamanho da Cauda/Orelhas)
-		(_heightSlider, _heightValLbl) = AddBodySliderRow(vbox, "Altura:", _state.Height, v =>
+		// Live Body Proportions (Height, Bust, Tail/Ear Length)
+		(_heightSlider, _heightValLbl) = AddBodySliderRow(vbox, L.T("char.slider.height"), _state.Height, v =>
 		{
 			_state.Height = v;
 			ApplyLiveBodyProportions();
 		});
 
-		(_bustRow, _bustSlider, _bustValLbl) = AddRemovableBodySliderRow(vbox, "Busto:", _state.BustSize, v =>
+		(_bustRow, _bustSlider, _bustValLbl) = AddRemovableBodySliderRow(vbox, L.T("char.slider.bust"), _state.BustSize, v =>
 		{
 			_state.BustSize = v;
 			ApplyLiveBodyProportions();
 		});
 
-		(_tailLenRow, _tailLenTitleLbl, _tailLenSlider, _tailLenValLbl) = AddNamedBodySliderRow(vbox, "Cauda:", _state.TailOrEarLength, v =>
+		(_tailLenRow, _tailLenTitleLbl, _tailLenSlider, _tailLenValLbl) = AddNamedBodySliderRow(vbox, L.T("char.slider.tail"), _state.TailOrEarLength, v =>
 		{
 			_state.TailOrEarLength = v;
 			ApplyLiveBodyProportions();
 		});
 
 		vbox.AddChild(new HSeparator());
-		vbox.AddChild(MakeSectionLabel("Rosto e Traços Faciais"));
+		vbox.AddChild(MakeSectionLabel(L.T("char.sec.face")));
 
-		_faceGrid = new IconGridSelector("Rosto", columns: 4, tileSize: 66, maxHeight: 112);
+		_faceGrid = new IconGridSelector(L.T("char.face"), columns: 4, tileSize: 66, maxHeight: 112);
 		_faceGrid.OptionSelected += id =>
 		{
 			if (_suppressEvents) return;
@@ -1309,20 +1737,20 @@ public partial class MainController : Control
 		shapeGrid.AddThemeConstantOverride("v_separation", 6);
 		vbox.AddChild(shapeGrid);
 
-		_jawOption = AddFaceShapeSelector(shapeGrid, "Mandíbula", idx => { _state.Jaw = idx; RebuildCharacter(); });
-		_eyeShapeOption = AddFaceShapeSelector(shapeGrid, "Forma dos Olhos", idx => { _state.EyeShape = idx; RebuildCharacter(); });
-		_irisSizeOption = AddFaceShapeSelector(shapeGrid, "Tamanho da Íris", idx => { _state.IrisSize = idx; RebuildCharacter(); });
-		_eyebrowsOption = AddFaceShapeSelector(shapeGrid, "Sobrancelhas", idx => { _state.Eyebrows = idx; RebuildCharacter(); });
-		_noseOption = AddFaceShapeSelector(shapeGrid, "Nariz", idx => { _state.Nose = idx; RebuildCharacter(); });
-		_mouthOption = AddFaceShapeSelector(shapeGrid, "Boca", idx => { _state.Mouth = idx; RebuildCharacter(); });
+		_jawOption = AddFaceShapeSelector(shapeGrid, L.T("char.shape.jaw"), idx => { _state.Jaw = idx; RebuildCharacter(); });
+		_eyeShapeOption = AddFaceShapeSelector(shapeGrid, L.T("char.shape.eye"), idx => { _state.EyeShape = idx; RebuildCharacter(); });
+		_irisSizeOption = AddFaceShapeSelector(shapeGrid, L.T("char.shape.iris"), idx => { _state.IrisSize = idx; RebuildCharacter(); });
+		_eyebrowsOption = AddFaceShapeSelector(shapeGrid, L.T("char.shape.eyebrows"), idx => { _state.Eyebrows = idx; RebuildCharacter(); });
+		_noseOption = AddFaceShapeSelector(shapeGrid, L.T("char.shape.nose"), idx => { _state.Nose = idx; RebuildCharacter(); });
+		_mouthOption = AddFaceShapeSelector(shapeGrid, L.T("char.shape.mouth"), idx => { _state.Mouth = idx; RebuildCharacter(); });
 
-		_irisSizeOption.AddItem("Grande", 0);
-		_irisSizeOption.AddItem("Pequena", 1);
+		_irisSizeOption.AddItem(L.T("char.iris.large"), 0);
+		_irisSizeOption.AddItem(L.T("char.iris.small"), 1);
 
 		// 7 Official Toggleable Facial Features / Tattoos (atr_fv_a..atr_fv_g)
 		var ffTitle = new Label
 		{
-			Text = "Características Faciais (Cicatrizes / Marcas)",
+			Text = L.T("char.features.title"),
 			Modulate = XivTheme.TextMuted,
 			ClipText = true
 		};
@@ -1334,12 +1762,12 @@ public partial class MainController : Control
 		vbox.AddChild(_facialFeatureRow);
 
 		vbox.AddChild(new HSeparator());
-		vbox.AddChild(MakeSectionLabel("Cabelo e Cauda / Orelhas"));
+		vbox.AddChild(MakeSectionLabel(L.T("char.sec.hair_tail")));
 
-		_hairGrid = new IconGridSelector("Cabelo", columns: 4, tileSize: 66, maxHeight: 280, useOptionIdAsNumber: true);
+		_hairGrid = new IconGridSelector(L.T("char.hair"), columns: 4, tileSize: 66, maxHeight: 280, useOptionIdAsNumber: true);
 		_unlockableHairCheck = new CheckBox
 		{
-			Text = "Incluir desbloqueáveis (Modern Aesthetics ★)",
+			Text = L.T("char.hair.unlockable"),
 			ButtonPressed = _includeUnlockableHairs,
 			ClipText = true
 		};
@@ -1357,7 +1785,7 @@ public partial class MainController : Control
 		};
 		vbox.AddChild(_hairGrid);
 
-		_tailGrid = new IconGridSelector("Cauda / Orelhas", columns: 4, tileSize: 66, maxHeight: 205);
+		_tailGrid = new IconGridSelector(L.T("char.tail_or_ears"), columns: 4, tileSize: 66, maxHeight: 205);
 		_tailGrid.OptionSelected += id =>
 		{
 			if (_suppressEvents) return;
@@ -1367,9 +1795,9 @@ public partial class MainController : Control
 		vbox.AddChild(_tailGrid);
 
 		vbox.AddChild(new HSeparator());
-		vbox.AddChild(MakeSectionLabel("Cores Oficiais e Maquiagem (human.cmp)"));
+		vbox.AddChild(MakeSectionLabel(L.T("char.sec.colors")));
 
-		_skinPalette = new PalettePickerControl("Cor da Pele");
+		_skinPalette = new PalettePickerControl(L.T("char.color.skin"));
 		_skinPalette.ColorSelected += (idx, color) =>
 		{
 			_state.SkinColorIndex = idx;
@@ -1378,7 +1806,7 @@ public partial class MainController : Control
 		};
 		vbox.AddChild(_skinPalette);
 
-		_hairPalette = new PalettePickerControl("Cor do Cabelo");
+		_hairPalette = new PalettePickerControl(L.T("char.color.hair"));
 		_hairPalette.ColorSelected += (idx, color) =>
 		{
 			_state.HairColorIndex = idx;
@@ -1389,7 +1817,7 @@ public partial class MainController : Control
 
 		_highlightsCheck = new CheckBox
 		{
-			Text = "Ativar Mechas (Highlights)",
+			Text = L.T("char.color.highlights_toggle"),
 			ButtonPressed = _state.EnableHairHighlights,
 			ClipText = true,
 			SizeFlagsHorizontal = SizeFlags.ExpandFill
@@ -1402,7 +1830,7 @@ public partial class MainController : Control
 		};
 		vbox.AddChild(_highlightsCheck);
 
-		_highlightPalette = new PalettePickerControl("Cor das Mechas")
+		_highlightPalette = new PalettePickerControl(L.T("char.color.highlights"))
 		{
 			Visible = _state.EnableHairHighlights
 		};
@@ -1414,7 +1842,7 @@ public partial class MainController : Control
 		};
 		vbox.AddChild(_highlightPalette);
 
-		_eyePalette = new PalettePickerControl("Cor dos Olhos (Esq.)");
+		_eyePalette = new PalettePickerControl(L.T("char.color.eye_left"));
 		_eyePalette.ColorSelected += (idx, color) =>
 		{
 			_state.EyeColorIndex = idx;
@@ -1425,7 +1853,7 @@ public partial class MainController : Control
 
 		_oddEyesCheck = new CheckBox
 		{
-			Text = "Heterocromia (Olho Dir. diferente)",
+			Text = L.T("char.color.odd_eyes"),
 			ButtonPressed = _state.EnableOddEyes,
 			ClipText = true,
 			SizeFlagsHorizontal = SizeFlags.ExpandFill
@@ -1438,7 +1866,7 @@ public partial class MainController : Control
 		};
 		vbox.AddChild(_oddEyesCheck);
 
-		_eyeRightPalette = new PalettePickerControl("Cor do Olho Dir.")
+		_eyeRightPalette = new PalettePickerControl(L.T("char.color.eye_right"))
 		{
 			Visible = _state.EnableOddEyes
 		};
@@ -1450,15 +1878,15 @@ public partial class MainController : Control
 		};
 		vbox.AddChild(_eyeRightPalette);
 
-		// Lip Color (Nenhum / Claro / Escuro + 96 official colors)
+		// Lip Color (None / Light / Dark + 96 official colors)
 		var lipRow = new HBoxContainer();
 		lipRow.AddThemeConstantOverride("separation", 8);
-		var lipLbl = new Label { Text = "Lábios:", Modulate = XivTheme.TextMuted, CustomMinimumSize = new Vector2(58, 0) };
+		var lipLbl = new Label { Text = L.T("char.lip.label"), Modulate = XivTheme.TextMuted, CustomMinimumSize = new Vector2(58, 0) };
 		lipLbl.AddThemeFontSizeOverride("font_size", 12);
 		_lipModeOption = new OptionButton { SizeFlagsHorizontal = SizeFlags.ExpandFill, ClipText = true, FitToLongestItem = false };
-		_lipModeOption.AddItem("Nenhum (Natural)", 0);
-		_lipModeOption.AddItem("Claro (Suave)", 1);
-		_lipModeOption.AddItem("Escuro (Intenso)", 2);
+		_lipModeOption.AddItem(L.T("char.lip.none"), 0);
+		_lipModeOption.AddItem(L.T("char.lip.light"), 1);
+		_lipModeOption.AddItem(L.T("char.lip.dark"), 2);
 		_lipModeOption.Select(_state.LipMode);
 		_lipModeOption.ItemSelected += idx =>
 		{
@@ -1476,7 +1904,7 @@ public partial class MainController : Control
 		lipRow.AddChild(_lipModeOption);
 		vbox.AddChild(lipRow);
 
-		_lipPalette = new PalettePickerControl("Cor dos Lábios")
+		_lipPalette = new PalettePickerControl(L.T("char.lip.color"))
 		{
 			Visible = _state.LipMode > 0
 		};
@@ -1488,7 +1916,7 @@ public partial class MainController : Control
 		};
 		vbox.AddChild(_lipPalette);
 
-		_tattooPalette = new PalettePickerControl("Cor de Tatuagem / Características");
+		_tattooPalette = new PalettePickerControl(L.T("char.color.tattoo"));
 		_tattooPalette.ColorSelected += (idx, color) =>
 		{
 			_state.TattooColorIndex = idx;
@@ -1498,7 +1926,7 @@ public partial class MainController : Control
 		vbox.AddChild(_tattooPalette);
 
 		// Face Paint / Makeup (official decals + flip + intensity + 96 official colors)
-		_facePaintGrid = new IconGridSelector("Pintura Facial", columns: 4, tileSize: 66, maxHeight: 220);
+		_facePaintGrid = new IconGridSelector(L.T("char.facepaint"), columns: 4, tileSize: 66, maxHeight: 220);
 		_facePaintGrid.OptionSelected += id =>
 		{
 			if (_suppressEvents) return;
@@ -1513,7 +1941,7 @@ public partial class MainController : Control
 
 		_flipFacePaintCheck = new CheckBox
 		{
-			Text = "Inverter Pintura Facial (Espelhar)",
+			Text = L.T("char.facepaint.flip"),
 			ButtonPressed = _state.FlipFacePaint,
 			Visible = _state.FacePaintId > 0,
 			ClipText = true,
@@ -1533,8 +1961,8 @@ public partial class MainController : Control
 			SizeFlagsHorizontal = SizeFlags.ExpandFill,
 			Visible = _state.FacePaintId > 0
 		};
-		_facePaintModeOption.AddItem("Pintura Clara (Suave)", 1);
-		_facePaintModeOption.AddItem("Pintura Escura (Intensa)", 2);
+		_facePaintModeOption.AddItem(L.T("char.facepaint.light"), 1);
+		_facePaintModeOption.AddItem(L.T("char.facepaint.dark"), 2);
 		_facePaintModeOption.Select(_state.FacePaintMode == 1 ? 0 : 1);
 		_facePaintModeOption.ItemSelected += idx =>
 		{
@@ -1549,7 +1977,7 @@ public partial class MainController : Control
 		};
 		vbox.AddChild(_facePaintModeOption);
 
-		_facePaintPalette = new PalettePickerControl("Cor da Pintura Facial")
+		_facePaintPalette = new PalettePickerControl(L.T("char.facepaint.color"))
 		{
 			Visible = _state.FacePaintId > 0
 		};
@@ -1569,7 +1997,8 @@ public partial class MainController : Control
 		var glamourScroll = new ScrollContainer
 		{
 			SizeFlagsVertical = SizeFlags.ExpandFill,
-			HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+			HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+			FollowFocus = true
 		};
 
 		var glamourPad = new MarginContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -1588,7 +2017,11 @@ public partial class MainController : Control
 
 	private Control BuildPluginsTabPage()
 	{
-		var pluginsScroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+		var pluginsScroll = new ScrollContainer
+		{
+			HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+			FollowFocus = true
+		};
 		var pad = new MarginContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
 		pad.AddThemeConstantOverride("margin_left", 2);
 		pad.AddThemeConstantOverride("margin_right", 8);
@@ -1600,6 +2033,7 @@ public partial class MainController : Control
 		_pluginsPanel.GlamourerDesignApplied += OnGlamourerDesignApplied;
 		_pluginsPanel.PenumbraVfsChanged += OnPenumbraVfsChanged;
 		_pluginsPanel.EquipItemRequested += OnPluginEquipItemRequested;
+		_pluginsPanel.ApplyHairRequested += OnPluginApplyHairRequested;
 		_pluginsPanel.StatusMessage += msg => _statusLabel.Text = msg;
 		pad.AddChild(_pluginsPanel);
 
@@ -1611,7 +2045,8 @@ public partial class MainController : Control
 		var poseScroll = new ScrollContainer
 		{
 			SizeFlagsVertical = SizeFlags.ExpandFill,
-			HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+			HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+			FollowFocus = true
 		};
 
 		var posePad = new MarginContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -1771,6 +2206,7 @@ public partial class MainController : Control
 			_emotes = new EmoteCatalog(_gameData);
 			_splineDecoder = new HavokSplineDecoder(_gameData, _skeletonDecoder);
 
+			_loadedGameDir = gameDir;
 			_pathLabel.Text = gameDir;
 			_pathLabel.TooltipText = gameDir;
 
@@ -1796,8 +2232,6 @@ public partial class MainController : Control
 
 			_glamourPanel.Initialize(_equipment, _catalog, _state, _gmp);
 			_poseEmotePanel.Initialize(_emotes, _catalog, _splineDecoder, _poseController);
-
-			_appSettings = AppSettingsService.Load();
 			_pluginsPanel.Initialize(_appSettings, _state, _catalog, _palettes, _equipment);
 
 			RefreshPresetList();
@@ -1806,7 +2240,7 @@ public partial class MainController : Control
 		}
 		catch (Exception ex)
 		{
-			_statusLabel.Text = $"Erro ao abrir dados do jogo: {ex.Message}";
+			_statusLabel.Text = $"Error loading game data: {ex.Message}";
 			GD.PrintErr(ex);
 		}
 	}
@@ -1823,16 +2257,16 @@ public partial class MainController : Control
 				_presetOption.AddItem(_detectedPresets[i].DisplayTitle, i);
 			_presetOption.Select(0);
 			_importPresetBtn.Disabled = false;
-			_presetInfoLabel.Text = $"{_detectedPresets.Count} preset(s) encontrado(s) no FFXIV";
+			_presetInfoLabel.Text = L.F("char.presets.found", _detectedPresets.Count);
 			_presetInfoLabel.TooltipText = _presetFolder ?? string.Empty;
 		}
 		else
 		{
-			_presetOption.AddItem("Nenhum FFXIV_CHARA_*.dat detectado", 0);
+			_presetOption.AddItem(L.T("char.presets.none_dropdown"), 0);
 			_importPresetBtn.Disabled = true;
 			_presetInfoLabel.Text = string.IsNullOrEmpty(_presetFolder)
-				? "Pasta de presets não encontrada (use 'Abrir .dat...')"
-				: $"Nenhum preset em {_presetFolder}";
+				? L.T("char.presets.no_folder")
+				: L.F("char.presets.none_in_folder", _presetFolder);
 			_presetInfoLabel.TooltipText = _presetFolder ?? string.Empty;
 		}
 	}
@@ -1850,7 +2284,7 @@ public partial class MainController : Control
 		var preset = CharacterPresetService.LoadPresetFile(filePath);
 		if (preset is null)
 		{
-			_statusLabel.Text = "Arquivo inválido: selecione um preset FFXIV_CHARA_XX.dat válido do jogo.";
+			_statusLabel.Text = L.T("char.presets.invalid");
 			return;
 		}
 		ApplyImportedPreset(preset);
@@ -1865,11 +2299,11 @@ public partial class MainController : Control
 				filePath += ".dat";
 			CharacterPresetService.SavePresetFile(filePath, _state, _catalog, "XivCharViewer Preset");
 			RefreshPresetList();
-			_statusLabel.Text = $"Preset FFXIV exportado: {Path.GetFileName(filePath)}";
+			_statusLabel.Text = L.F("char.presets.exported", Path.GetFileName(filePath));
 		}
 		catch (Exception ex)
 		{
-			_statusLabel.Text = $"Erro ao exportar preset .dat: {ex.Message}";
+			_statusLabel.Text = $"Error exporting .dat: {ex.Message}";
 			GD.PrintErr(ex);
 		}
 	}
@@ -1882,7 +2316,7 @@ public partial class MainController : Control
 		_glamourPanel.RefreshFromState();
 		RefreshCatalogAndPalettes();
 		RebuildCharacter(reframeCamera: appliedCustomize);
-		_statusLabel.Text = $"Design Glamourer carregado: {design.Name} ({design.SummaryTag})\n{_statusLabel.Text}";
+		_statusLabel.Text = $"{L.F("status.glam_loaded", design.Name, design.SummaryTag)}\n{_statusLabel.Text}";
 	}
 
 	private void OnPenumbraVfsChanged(PenumbraVfsState vfs, string summary)
@@ -1899,13 +2333,28 @@ public partial class MainController : Control
 	{
 		if (!item.CanBeEquippedBy(_state.Clan, _state.Gender))
 		{
-			_statusLabel.Text = $"'{item.Name}' não é compatível com a raça/gênero atual ({item.RestrictionLabel}).";
+			_statusLabel.Text = L.F("status.pen_incompat", item.Name, item.RestrictionLabel);
 			return;
 		}
 		_state.Equipment[item.Slot] = new EquippedSlotState { Item = item };
 		_glamourPanel.RefreshFromState();
 		RebuildCharacter(reframeCamera: false);
-		_statusLabel.Text = $"Equipado via Penumbra: {item.Name} ({item.Slot.ToDisplayNamePt()})\n{_statusLabel.Text}";
+		_statusLabel.Text = $"{L.F("status.pen_equip", item.Name, item.Slot.ToLocalizedName())}\n{_statusLabel.Text}";
+	}
+
+	private void OnPluginApplyHairRequested(int hairId)
+	{
+		if (hairId <= 0) return;
+		_state.HairId = hairId;
+		if (!_includeUnlockableHairs)
+		{
+			_includeUnlockableHairs = true;
+			if (_unlockableHairCheck is not null)
+				_unlockableHairCheck.SetPressedNoSignal(true);
+		}
+		ApplyHairFilter(rebuild: false);
+		RebuildCharacter(reframeCamera: false);
+		_statusLabel.Text = $"{L.F("plug.pen.hair_applied", hairId)}\n{_statusLabel.Text}";
 	}
 
 	private void SyncCharacterUiFromState()
@@ -1976,9 +2425,9 @@ public partial class MainController : Control
 		RefreshCatalogAndPalettes();
 		RebuildCharacter(reframeCamera: true);
 
-		string note = $"Preset importado: {preset.DisplayTitle}";
+		string note = L.F("char.presets.imported", preset.DisplayTitle);
 		if (removedItems.Count > 0)
-			note += $" • Removido(s) por raça/gênero: {string.Join(", ", removedItems)}";
+			note += $" • {L.F("char.presets.removed_items", string.Join(", ", removedItems))}";
 		_statusLabel.Text = $"{note}\n{_statusLabel.Text}";
 	}
 
@@ -1991,7 +2440,7 @@ public partial class MainController : Control
 		RefreshCatalogAndPalettes();
 		RebuildCharacter(reframeCamera: true);
 		if (removedItems.Count > 0)
-			_statusLabel.Text += $"\nRemovido(s) por restrição de raça/gênero: {string.Join(", ", removedItems)}";
+			_statusLabel.Text += $"\n{L.F("char.presets.removed_items", string.Join(", ", removedItems))}";
 	}
 
 	private void RefreshCatalogAndPalettes()
@@ -2013,14 +2462,14 @@ public partial class MainController : Control
 			if (!_currentFaces.Any(f => f.Id == _state.FaceId))
 				_state.FaceId = _currentFaces[0].Id;
 			int faceRows = Math.Max(1, (int)Math.Ceiling(_currentFaces.Count / 4.0));
-			_faceGrid.SetTitleOverride("Rosto");
+			_faceGrid.SetTitleOverride(L.T("char.face"));
 			_faceGrid.SetOptions(_currentFaces, _state.FaceId, _catalog, overrideHeight: Math.Min(210, faceRows * 100 + 8));
 
 			// Populate official Face Morph Targets (Jaw, Eye Shape, Eyebrows, Nose, Mouth) & Body slider visibility
 			var limits = _catalog.GetCreatorLimits(_state.Clan, _state.Gender);
 			_bustRow.Visible = limits.HasBust;
 			_tailLenRow.Visible = limits.HasTailOrEarLength;
-			_tailLenTitleLbl.Text = PathResolver.HasVieraEars(_state.Clan) ? "Tam. Orelha:" : "Tam. Cauda:";
+			_tailLenTitleLbl.Text = PathResolver.HasVieraEars(_state.Clan) ? L.T("char.slider.ears") : L.T("char.slider.tail");
 
 			_state.Jaw = PopulateNumberedOptions(_jawOption, limits.JawCount, _state.Jaw);
 			_state.EyeShape = PopulateNumberedOptions(_eyeShapeOption, limits.EyeShapeCount, _state.EyeShape);
@@ -2035,7 +2484,7 @@ public partial class MainController : Control
 			var facePaints = _catalog.GetFacePaintOptions(_state.Clan, _state.Gender);
 			if (!facePaints.Any(p => p.Id == _state.FacePaintId))
 				_state.FacePaintId = 0;
-			_facePaintGrid.SetTitleOverride("Pintura Facial");
+			_facePaintGrid.SetTitleOverride(L.T("char.facepaint"));
 			_facePaintGrid.SetOptions(facePaints, _state.FacePaintId, _catalog, overrideHeight: 220);
 			bool hasFp = _state.FacePaintId > 0;
 			_flipFacePaintCheck.Visible = hasFp;
@@ -2051,7 +2500,7 @@ public partial class MainController : Control
 				_tailGrid.Visible = true;
 				if (!tails.Any(t => t.Id == _state.TailOrEarId))
 					_state.TailOrEarId = tails[0].Id;
-				string tailTitle = PathResolver.HasVieraEars(_state.Clan) ? "Orelhas" : "Cauda";
+				string tailTitle = PathResolver.HasVieraEars(_state.Clan) ? L.T("char.ears") : L.T("char.tail");
 				int tailRows = Math.Min(2, Math.Max(1, (int)Math.Ceiling(tails.Count / 4.0)));
 				_tailGrid.SetTitleOverride(tailTitle);
 				_tailGrid.SetOptions(tails, _state.TailOrEarId, _catalog, overrideHeight: tailRows * 100 + 8);
@@ -2085,7 +2534,7 @@ public partial class MainController : Control
 			changedSelection = true;
 		}
 
-		_hairGrid.SetTitleOverride("Cabelo");
+		_hairGrid.SetTitleOverride(L.T("char.hair"));
 		_hairGrid.SetOptions(filtered, _state.HairId, _catalog);
 
 		if (rebuild && changedSelection)
@@ -2109,10 +2558,12 @@ public partial class MainController : Control
 				: GmpEntry.Disabled;
 
 			var skeleton = _skeletonDecoder?.GetCombinedSkeleton(raceCode, _state.FaceId, extraHeadSkelPath);
+			_lastSkeleton = skeleton;
+			_lastRaceCode = raceCode;
 			var facePaintDecal = _state.FacePaintId > 0 ? _catalog?.DecodeFacePaintDecal(_state.FacePaintId) : null;
 			float heightScale = _palettes?.ComputeHeightScale(_state.Clan, _state.Gender, _state.Height) ?? 1.0f;
 
-			var parts = _modelDecoder.DecodeCharacter(_state, _equipment);
+			var parts = _modelDecoder.DecodeCharacter(_state, _equipment, _gmp);
 			var stats = _assembler.Assemble(parts, _state, skeleton, facePaintDecal, heightScale);
 			_assembler.SetHeadVisorGlow(_state.VisorOpen, headVisorGmp);
 
@@ -2121,18 +2572,21 @@ public partial class MainController : Control
 				var blinkAnim = (skeleton is not null && skeleton.FaceSkeletonId > 0)
 					? _splineDecoder?.DecodeFacialClip(raceCode, skeleton.FaceSkeletonId, "cfxb_blink1", "Blink")
 					: null;
-				_poseController.BindSkeleton(stats.Skeleton3D, skeleton, _skeletonDecoder, blinkAnim);
+				var tailIdleAnim = PathResolver.HasTail(_state.Clan)
+					? _splineDecoder?.DecodeTailIdleClip(raceCode)
+					: null;
+				_poseController.BindSkeleton(stats.Skeleton3D, skeleton, _skeletonDecoder, blinkAnim, tailIdleAnim);
 				_poseController.SetVisorState(_state.VisorOpen, headVisorGmp, animate: false);
 				ApplyLiveBodyProportions();
 			}
 			_poseEmotePanel.UpdateSkeleton(skeleton, raceCode);
 
 			_camera.SetCharacterBounds(stats.TotalHeight, stats.FaceCenterY, autoReframe: reframeCamera);
-			_statusLabel.Text = $"{parts.Count} partes • {stats.Meshes} malhas • {skeleton?.Bones.Count ?? 0} ossos • Alt: {stats.TotalHeight:F2}m ({stats.Triangles:N0} tri)";
+			_statusLabel.Text = L.F("status.char_stats", parts.Count, stats.Meshes, skeleton?.Bones.Count ?? 0, stats.TotalHeight, stats.Triangles);
 		}
 		catch (Exception ex)
 		{
-			_statusLabel.Text = $"Erro ao montar personagem: {ex.Message}";
+			_statusLabel.Text = $"Error assembling character: {ex.Message}";
 			GD.PrintErr(ex);
 		}
 	}
@@ -2231,7 +2685,7 @@ public partial class MainController : Control
 		opt.Clear();
 		int safeCount = Math.Max(1, count);
 		for (int i = 0; i < safeCount; i++)
-			opt.AddItem($"Tipo {i + 1}", i);
+			opt.AddItem(L.F("char.shape.type_n", i + 1), i);
 
 		int clamped = Math.Clamp(currentVal, 0, safeCount - 1);
 		opt.Select(clamped);
@@ -2263,7 +2717,7 @@ public partial class MainController : Control
 				ButtonPressed = isActive,
 				CustomMinimumSize = new Vector2(36, 38),
 				SizeFlagsHorizontal = SizeFlags.ExpandFill,
-				TooltipText = $"{opt.Label} (Clique para ativar/desativar)"
+				TooltipText = L.F("char.features.toggle_tip", opt.Label)
 			};
 
 			ImageTexture? iconTex = null;
@@ -2336,10 +2790,18 @@ public partial class MainController : Control
 		var hover = (StyleBoxFlat)style.Duplicate();
 		hover.BorderColor = active ? XivTheme.AccentGold : XivTheme.AccentAether;
 
+		var focus = (StyleBoxFlat)style.Duplicate();
+		focus.BorderColor = XivTheme.AccentAether;
+		focus.BorderWidthLeft = 2;
+		focus.BorderWidthRight = 2;
+		focus.BorderWidthTop = 2;
+		focus.BorderWidthBottom = 2;
+
 		btn.AddThemeStyleboxOverride("normal", style);
 		btn.AddThemeStyleboxOverride("hover", hover);
 		btn.AddThemeStyleboxOverride("pressed", style);
 		btn.AddThemeStyleboxOverride("hover_pressed", hover);
+		btn.AddThemeStyleboxOverride("focus", focus);
 	}
 
 	private void OnVisorToggled(bool open)
@@ -2348,6 +2810,10 @@ public partial class MainController : Control
 		var gmp = (headItem is not null && _gmp is not null && headItem.CanBeEquippedBy(_state.Clan, _state.Gender))
 			? _gmp.GetVisorEntry(headItem.ModelId)
 			: GmpEntry.Disabled;
+
+		// Full-face helmets with mechanical visors reveal/hide the Face mesh when toggled!
+		if (headItem is not null && gmp.HasMechanicalRotation)
+			RebuildCharacter(reframeCamera: false);
 
 		_poseController.SetVisorState(open, gmp, animate: true);
 		_assembler?.SetHeadVisorGlow(open, gmp);

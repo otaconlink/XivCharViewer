@@ -4,6 +4,8 @@ namespace XivViewer.Core.Services;
 
 public sealed class AppSettings
 {
+    public string? Language { get; set; } // "pt-BR", "en", "ja" (null = auto-detect OS language)
+
     public bool EnableGlamourerIntegration { get; set; }
     public string? GlamourerDesignsDirectory { get; set; }
 

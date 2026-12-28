@@ -23,6 +23,8 @@ public sealed partial class PoseController : Node
     private DecodedAnimation? _emoteFacialAnim;
     private DecodedAnimation? _manualFacialAnim;
     private DecodedAnimation? _blinkAnim;
+    private DecodedAnimation? _tailIdleAnim;
+    private float _tailIdleTime;
 
     private readonly Dictionary<string, Vector3> _manualEulerDeg = new(StringComparer.Ordinal);
     private Vector3 _bustScale = Vector3.One;
@@ -80,12 +82,18 @@ public sealed partial class PoseController : Node
         ApplyCurrentPose();
     }
 
-    public void BindSkeleton(Skeleton3D? skel3D, XivSkeleton? targetSkel, SkeletonDecoder skeletonDecoder, DecodedAnimation? blinkAnim = null)
+    public void BindSkeleton(
+        Skeleton3D? skel3D,
+        XivSkeleton? targetSkel,
+        SkeletonDecoder skeletonDecoder,
+        DecodedAnimation? blinkAnim = null,
+        DecodedAnimation? tailIdleAnim = null)
     {
         _skel3D = skel3D;
         _targetSkel = targetSkel;
         _skeletonDecoder = skeletonDecoder;
         _blinkAnim = blinkAnim;
+        _tailIdleAnim = tailIdleAnim;
         ApplyCurrentPose();
     }
 
@@ -256,6 +264,14 @@ public sealed partial class PoseController : Node
             needsApply = true;
         }
 
+        // Subtle natural idle tail sway (Miqo'te, Au Ra, Hrothgar) when active emote doesn't drive tail bones
+        if (_tailIdleAnim is not null && _tailIdleAnim.Duration > 0.01f &&
+            (_activeAnim is null || !_activeAnim.Tracks.ContainsKey("n_sippo_a")))
+        {
+            _tailIdleTime = (_tailIdleTime + dt * 0.85f) % _tailIdleAnim.Duration;
+            needsApply = true;
+        }
+
         // Smooth /visor hinge transition
         if (Mathf.Abs(_visorProgress - _visorTarget) > 0.0005f)
         {
@@ -322,6 +338,23 @@ public sealed partial class PoseController : Node
                     var finalPos = dstRest + delta;
                     _skel3D.SetBonePosePosition(boneIdx, new Vector3(finalPos.X, finalPos.Y, finalPos.Z));
                 }
+            }
+        }
+
+        // 1b. Natural racial hanging tail curve & gentle sway (from resident/idle.pap cbnm_id0)
+        // Applied whenever no active emote drives n_sippo_* bones (prevents stiff straight-back bind-pose tail!)
+        if (_tailIdleAnim is not null && _tailIdleAnim.NumFrames > 0)
+        {
+            SampleFrames(_tailIdleAnim, _tailIdleTime, loop: true, out int tf0, out int tf1, out float tt);
+            foreach (var (boneName, track) in _tailIdleAnim.Tracks)
+            {
+                if (_activeAnim is not null && _activeAnim.Tracks.ContainsKey(boneName))
+                    continue;
+                int boneIdx = _targetSkel.FindBone(boneName);
+                if (boneIdx < 0)
+                    continue;
+                if (track.HasRotation)
+                    _skel3D.SetBonePoseRotation(boneIdx, SampleRotation(track, tf0, tf1, tt));
             }
         }
 

@@ -86,7 +86,7 @@ public sealed partial class IconGridSelector : VBoxContainer
             Alignment = HorizontalAlignment.Left,
             ClipText = true,
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            TooltipText = "Clique para abrir/fechar os previews"
+            TooltipText = L.T("grid.toggle.tip")
         };
         _toggleButton.Pressed += ToggleDrawer;
         headerRow.AddChild(_toggleButton);
@@ -101,11 +101,13 @@ public sealed partial class IconGridSelector : VBoxContainer
             Prefix = "#",
             CustomMinimumSize = new Vector2(76, 0),
             TooltipText = _useOptionIdAsNumber
-                ? "Digite o ID interno do jogo (mesmo número usado no Glamourer)"
-                : "Digite o número do item para selecionar automaticamente"
+                ? L.T("grid.num.id_tip")
+                : L.T("grid.num.idx_tip")
         };
         _numberInput.ValueChanged += OnNumberInputChanged;
-        _numberInput.GetLineEdit().TextSubmitted += text =>
+        var spinEdit = _numberInput.GetLineEdit();
+        spinEdit.FocusMode = FocusModeEnum.Click; // Keep D-Pad Up/Down flowing smoothly without trapping inside SpinBox
+        spinEdit.TextSubmitted += text =>
         {
             if (int.TryParse(text.Replace("#", "").Trim(), out int num))
                 SelectByNumber(num, notify: true, scrollIntoView: true, stepDirection: 0);
@@ -143,7 +145,8 @@ public sealed partial class IconGridSelector : VBoxContainer
         _scroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, maxHeight),
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true
         };
         _drawerContent.AddChild(_scroll);
 
@@ -196,9 +199,9 @@ public sealed partial class IconGridSelector : VBoxContainer
             var btn = new Button
             {
                 CustomMinimumSize = new Vector2(_tileSize + 8, _tileSize + 24),
-                FocusMode = FocusModeEnum.None,
+                FocusMode = FocusModeEnum.All,
                 TooltipText = opt.IsUnlockable
-                    ? $"ID #{opt.Id} ★ Desbloqueável (Modern Aesthetics)"
+                    ? L.F("grid.unlockable.tip", opt.Id)
                     : $"ID #{opt.Id}"
             };
 
@@ -343,13 +346,38 @@ public sealed partial class IconGridSelector : VBoxContainer
             OptionSelected?.Invoke(_options[_selectedIndex].Id);
     }
 
+    public bool IsOpen => _drawerPanel.Visible;
+
+    /// <summary>
+    /// Closes the thumbnail drawer if expanded and returns D-Pad focus cleanly to its toggle button.
+    /// </summary>
+    public bool CloseAndRefocus()
+    {
+        if (!_drawerPanel.Visible)
+            return false;
+
+        _drawerPanel.Visible = false;
+        UpdateHeader();
+        _toggleButton.GrabFocus();
+        return true;
+    }
+
     private void ToggleDrawer()
     {
         _drawerPanel.Visible = !_drawerPanel.Visible;
         UpdateHeader();
 
         if (_drawerPanel.Visible && _selectedIndex >= 0 && _selectedIndex < _tileButtons.Count)
-            Callable.From(() => _scroll.EnsureControlVisible(_tileButtons[_selectedIndex])).CallDeferred();
+        {
+            var targetBtn = _tileButtons[_selectedIndex];
+            Callable.From(() =>
+            {
+                if (!IsInstanceValid(targetBtn)) return;
+                _scroll.EnsureControlVisible(targetBtn);
+                if (InputModeManager.IsGamepad)
+                    targetBtn.GrabFocus();
+            }).CallDeferred();
+        }
     }
 
     private void UpdateHeader(CharacterCatalog? catalog = null)
@@ -407,8 +435,17 @@ public sealed partial class IconGridSelector : VBoxContainer
         var hover = (StyleBoxFlat)normal.Duplicate();
         hover.BorderColor = isSelected ? XivTheme.TextGold : XivTheme.AccentAether;
 
+        var focus = (StyleBoxFlat)normal.Duplicate();
+        focus.BgColor = isSelected ? new Color(0.18f, 0.28f, 0.45f) : new Color(0.15f, 0.22f, 0.34f);
+        focus.BorderColor = XivTheme.AccentAether;
+        focus.BorderWidthLeft = 2;
+        focus.BorderWidthRight = 2;
+        focus.BorderWidthTop = 2;
+        focus.BorderWidthBottom = 2;
+
         btn.AddThemeStyleboxOverride("normal", normal);
         btn.AddThemeStyleboxOverride("hover", hover);
         btn.AddThemeStyleboxOverride("pressed", normal);
+        btn.AddThemeStyleboxOverride("focus", focus);
     }
 }

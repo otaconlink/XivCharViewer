@@ -57,6 +57,9 @@ public sealed class EqpService
         HeadHideHair             = 0x00_00_04UL << 40,
         HeadShowHairOverride     = 0x00_00_08UL << 40,
         HeadHideNeck             = 0x00_00_10UL << 40,
+        HeadShowHead             = 0x00_00_20UL << 40, // 0 on closed full-face helmets & mascot heads (hides Face!)
+        HeadShowNecklace         = 0x00_00_40UL << 40,
+        HeadShowEarrings         = 0x00_00_80UL << 40,
         HeadShowEarHuman         = 0x00_04_00UL << 40,
         HeadShowEarMiqote        = 0x00_08_00UL << 40,
         HeadShowEarAuRa          = 0x00_10_00UL << 40,
@@ -189,6 +192,19 @@ public sealed class EqpService
             return GetSlotEntry(state, EquipmentSlot.Body);
 
         return GetSlotEntry(state, EquipmentSlot.Head);
+    }
+
+    /// <summary>
+    /// Returns true if the equipped Head item (or hooded Body cowl) completely encloses the face
+    /// (HeadShowHead == 0, e.g. Abyssos Helm, Iron Celata, Moogle/Toad mascot heads) and should hide the Face mesh.
+    /// </summary>
+    public bool DoesHeadHideFace(CharacterState state)
+    {
+        var head = GetEffectiveHeadEntry(state);
+        if (!head.HasFlag(EqpFlags.HeadEnabled))
+            return false;
+
+        return !head.HasFlag(EqpFlags.HeadShowHead);
     }
 
     /// <summary>

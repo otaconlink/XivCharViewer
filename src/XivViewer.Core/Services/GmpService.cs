@@ -31,6 +31,7 @@ public readonly record struct GmpEntry(
 /// </summary>
 public sealed class GmpService
 {
+    private readonly GameDataService _data;
     private readonly byte[] _gmpData;
     private readonly ulong _blockMask;
     private readonly Dictionary<(ushort SetId, ushort RaceCode), ushort> _headEst = new();
@@ -38,6 +39,7 @@ public sealed class GmpService
 
     public GmpService(GameDataService data)
     {
+        _data = data;
         var rawGmp = data.GetFile<FileResource>("chara/xls/equipmentparameter/gimmickparameter.gmp");
         _gmpData = rawGmp?.Data ?? [];
         _blockMask = _gmpData.Length >= 8 ? BitConverter.ToUInt64(_gmpData, 0) : 0UL;
@@ -72,7 +74,13 @@ public sealed class GmpService
     /// </summary>
     public GmpEntry GetVisorEntry(int modelId)
     {
-        if (_gmpData.Length < 8 || modelId <= 0)
+        if (modelId <= 0)
+            return GmpEntry.Disabled;
+
+        if (_data.TryGetGmpOverride((ushort)modelId, out var modGmp))
+            return modGmp;
+
+        if (_gmpData.Length < 8)
             return GmpEntry.Disabled;
 
         int blockIdx = modelId / 160;
@@ -122,6 +130,15 @@ public sealed class GmpService
         ushort setId = (ushort)headModelId;
         foreach (int rc in PathResolver.GetEquipmentRaceFallbacks(targetRaceCode))
         {
+            if (data.TryGetEstOverride(rc, setId, Models.EquipmentSlot.Head, out ushort modSkelId))
+            {
+                if (modSkelId == 0)
+                    return null;
+                string modPath = $"chara/human/c{rc:D4}/skeleton/met/m{modSkelId:D4}/skl_c{rc:D4}m{modSkelId:D4}.sklb";
+                if (data.FileExists(modPath))
+                    return modPath;
+            }
+
             if (_headEst.TryGetValue((setId, (ushort)rc), out ushort skelId))
             {
                 string path = $"chara/human/c{rc:D4}/skeleton/met/m{skelId:D4}/skl_c{rc:D4}m{skelId:D4}.sklb";

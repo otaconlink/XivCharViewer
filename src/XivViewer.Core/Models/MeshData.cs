@@ -4,15 +4,24 @@ namespace XivViewer.Core.Models;
 
 public readonly record struct BoneIndex4(int B0, int B1, int B2, int B3);
 
+public enum TexturePixelFormat
+{
+    Rgba8 = 0,
+    Bc5 = 1,
+    Bc7 = 2
+}
+
 public sealed class DecodedTexture
 {
     public required string SourcePath { get; init; }
     public required int Width { get; init; }
     public required int Height { get; init; }
     /// <summary>
-    /// RGBA8888 pixel buffer (4 bytes per pixel).
+    /// Pixel buffer: RGBA8888 bytes when PixelFormat == Rgba8, or contiguous GPU block-compressed bytes (BC5 / BC7).
     /// </summary>
     public required byte[] RgbaData { get; init; }
+    public TexturePixelFormat PixelFormat { get; init; } = TexturePixelFormat.Rgba8;
+    public bool HasMipmaps { get; init; }
 }
 
 public sealed class DecodedMaterial

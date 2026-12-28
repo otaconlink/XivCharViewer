@@ -30,13 +30,32 @@ public sealed class GameDataService : IDisposable
     private Dictionary<(int RaceCode, ushort SetId, Models.EquipmentSlot Slot), (bool HasMaterial, bool HasModel)>? _modEqdpOverrides;
     private Dictionary<(ushort SetId, Models.EquipmentSlot Slot), ulong>? _modEqpOverrides;
     private Dictionary<(ushort SetId, Models.EquipmentSlot Slot, int Variant), PenumbraImcOverride>? _modImcOverrides;
+    private Dictionary<(int RaceCode, ushort SetId, Models.EquipmentSlot Slot), ushort>? _modEstOverrides;
+    private Dictionary<ushort, GmpEntry>? _modGmpOverrides;
 
     public int ActiveModFileCount => (_modFileOverrides?.Count ?? 0) + (_modFileSwaps?.Count ?? 0);
     public int ActiveModManipulationCount =>
         (_modAttributeOverrides?.Count ?? 0) + (_modShapeOverrides?.Count ?? 0) +
-        (_modEqdpOverrides?.Count ?? 0) + (_modEqpOverrides?.Count ?? 0) + (_modImcOverrides?.Count ?? 0);
+        (_modEqdpOverrides?.Count ?? 0) + (_modEqpOverrides?.Count ?? 0) +
+        (_modImcOverrides?.Count ?? 0) + (_modEstOverrides?.Count ?? 0) + (_modGmpOverrides?.Count ?? 0);
     public IReadOnlyDictionary<string, bool>? ModAttributeOverrides => _modAttributeOverrides;
     public IReadOnlyDictionary<string, bool>? ModShapeOverrides => _modShapeOverrides;
+
+    public bool TryGetEstOverride(int raceCode, ushort modelId, Models.EquipmentSlot slot, out ushort skelId)
+    {
+        if (_modEstOverrides is not null && _modEstOverrides.TryGetValue((raceCode, modelId, slot), out skelId))
+            return true;
+        skelId = 0;
+        return false;
+    }
+
+    public bool TryGetGmpOverride(ushort modelId, out GmpEntry entry)
+    {
+        if (_modGmpOverrides is not null && _modGmpOverrides.TryGetValue(modelId, out entry))
+            return true;
+        entry = GmpEntry.Disabled;
+        return false;
+    }
 
     public bool TryGetEqdpOverride(int raceCode, ushort modelId, Models.EquipmentSlot slot, out bool hasModel)
     {
@@ -139,7 +158,9 @@ public sealed class GameDataService : IDisposable
         IReadOnlyDictionary<(int RaceCode, ushort SetId, Models.EquipmentSlot Slot), (bool HasMaterial, bool HasModel)>? eqdpOverrides = null,
         IReadOnlyDictionary<string, bool>? shapeOverrides = null,
         IReadOnlyDictionary<(ushort SetId, Models.EquipmentSlot Slot), ulong>? eqpOverrides = null,
-        IReadOnlyDictionary<(ushort SetId, Models.EquipmentSlot Slot, int Variant), PenumbraImcOverride>? imcOverrides = null)
+        IReadOnlyDictionary<(ushort SetId, Models.EquipmentSlot Slot, int Variant), PenumbraImcOverride>? imcOverrides = null,
+        IReadOnlyDictionary<(int RaceCode, ushort SetId, Models.EquipmentSlot Slot), ushort>? estOverrides = null,
+        IReadOnlyDictionary<ushort, GmpEntry>? gmpOverrides = null)
     {
         if (fileOverrides is { Count: > 0 })
         {
@@ -182,6 +203,14 @@ public sealed class GameDataService : IDisposable
         _modImcOverrides = imcOverrides is { Count: > 0 }
             ? new Dictionary<(ushort, Models.EquipmentSlot, int), PenumbraImcOverride>(imcOverrides)
             : null;
+
+        _modEstOverrides = estOverrides is { Count: > 0 }
+            ? new Dictionary<(int, ushort, Models.EquipmentSlot), ushort>(estOverrides)
+            : null;
+
+        _modGmpOverrides = gmpOverrides is { Count: > 0 }
+            ? new Dictionary<ushort, GmpEntry>(gmpOverrides)
+            : null;
     }
 
     public void SetModOverrides(PenumbraVfsState? vfs)
@@ -193,7 +222,8 @@ public sealed class GameDataService : IDisposable
         }
         SetModOverrides(
             vfs.Files, vfs.FileSwaps, vfs.AttributeOverrides, vfs.EqdpOverrides,
-            vfs.ShapeOverrides, vfs.EqpOverrides, vfs.ImcOverrides);
+            vfs.ShapeOverrides, vfs.EqpOverrides, vfs.ImcOverrides,
+            vfs.EstOverrides, vfs.GmpOverrides);
     }
 
     public void ClearModOverrides()
@@ -205,6 +235,8 @@ public sealed class GameDataService : IDisposable
         _modEqdpOverrides = null;
         _modEqpOverrides = null;
         _modImcOverrides = null;
+        _modEstOverrides = null;
+        _modGmpOverrides = null;
     }
 
     public static string NormalizeGamePath(string path)
@@ -220,7 +252,11 @@ public sealed class GameDataService : IDisposable
             return true;
 
         if (_modFileSwaps is not null && _modFileSwaps.TryGetValue(norm, out var swapped))
+        {
             norm = swapped;
+            if (_modFileOverrides is not null && _modFileOverrides.TryGetValue(norm, out var swappedDisk) && File.Exists(swappedDisk))
+                return true;
+        }
 
         return GameData.FileExists(norm);
     }
@@ -244,9 +280,30 @@ public sealed class GameDataService : IDisposable
         }
 
         if (_modFileSwaps is not null && _modFileSwaps.TryGetValue(norm, out var swapped))
+        {
             norm = swapped;
+            if (_modFileOverrides is not null && _modFileOverrides.TryGetValue(norm, out var swappedDisk) && File.Exists(swappedDisk))
+            {
+                try
+                {
+                    return GameData.GetFileFromDisk<T>(swappedDisk);
+                }
+                catch { }
+            }
+        }
 
         return GameData.GetFile<T>(norm);
+    }
+
+    /// <summary>
+    /// Reads directly from vanilla FFXIV SqPack, bypassing any active Penumbra mod overrides.
+    /// Used as a safe fallback when a modded binary file (e.g. legacy skeleton format) cannot be parsed.
+    /// </summary>
+    public T? GetVanillaFile<T>(string path) where T : FileResource
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        return GameData.GetFile<T>(NormalizeGamePath(path));
     }
 
     public ExcelSheet<T>? GetExcelSheet<T>() where T : struct, IExcelRow<T>

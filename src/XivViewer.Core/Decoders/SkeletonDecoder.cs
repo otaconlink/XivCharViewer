@@ -223,61 +223,82 @@ public sealed class SkeletonDecoder
     private XivSkeleton? LoadSkeletonFile(string path, int raceCode, int faceSkeletonId)
     {
         var raw = _data.GetFile<FileResource>(path);
-        if (raw is null || raw.Data.Length < 16)
+        var skel = TryParseSkeletonBytes(raw?.Data, raceCode, faceSkeletonId);
+        if (skel is not null)
+            return skel;
+
+        // Safe fallback to vanilla SqPack skeleton if a modded .sklb uses an unsupported custom Havok extension
+        var vanilla = _data.GetVanillaFile<FileResource>(path);
+        if (vanilla is not null && !ReferenceEquals(vanilla, raw))
+            return TryParseSkeletonBytes(vanilla.Data, raceCode, faceSkeletonId);
+
+        return null;
+    }
+
+    private static XivSkeleton? TryParseSkeletonBytes(byte[]? data, int raceCode, int faceSkeletonId)
+    {
+        if (data is null || data.Length < 16)
             return null;
 
-        uint ver = BitConverter.ToUInt32(raw.Data, 4);
-        // Both pre-7.0 ("1300" = 0x31333030) and Dawntrail ("1301" = 0x31333031) store 32-bit havokOff at offset 12
-        int havokOff = (ver == 0x31333030 || ver == 0x31333031)
-            ? BitConverter.ToInt32(raw.Data, 12)
-            : BitConverter.ToUInt16(raw.Data, 10);
-
-        if (havokOff <= 0 || havokOff + 8 >= raw.Data.Length)
-            return null;
-
-        var objects = new HavokTagfileReader(raw.Data, havokOff).ParseAll();
-
-        var hkSkel = objects.FirstOrDefault(o => o.Class.Name == "hkaSkeleton");
-        if (hkSkel is null)
-            return null;
-
-        var parents = hkSkel.Get<int[]>("parentIndices");
-        var hkBones = hkSkel.Get<HavokTagfileReader.HkObject[]>("bones");
-        var refPose = hkSkel.Get<float[][]>("referencePose");
-        if (parents is null || hkBones is null || refPose is null)
-            return null;
-
-        int count = Math.Min(hkBones.Length, Math.Min(parents.Length, refPose.Length));
-        var bones = new List<XivBone>(count);
-        var skel = new XivSkeleton
+        try
         {
-            RaceCode = raceCode,
-            FaceSkeletonId = faceSkeletonId,
-            Bones = bones
-        };
+            uint ver = BitConverter.ToUInt32(data, 4);
+            // Both pre-7.0 ("1300" = 0x31333030) and Dawntrail ("1301" = 0x31333031) store 32-bit havokOff at offset 12
+            int havokOff = (ver == 0x31333030 || ver == 0x31333031)
+                ? BitConverter.ToInt32(data, 12)
+                : BitConverter.ToUInt16(data, 10);
 
-        for (int i = 0; i < count; i++)
-        {
-            string name = hkBones[i].Get<string>("name") ?? $"bone_{i}";
-            int parent = parents[i];
-            var p = refPose[i];
+            if (havokOff <= 0 || havokOff + 8 >= data.Length)
+                return null;
 
-            var pos = new Vector3(p[0], p[1], p[2]);
-            var rot = new Quaternion(p[4], p[5], p[6], p[7]);
-            if (rot.LengthSquared() > 0.0001f)
-                rot = Quaternion.Normalize(rot);
-            else
-                rot = Quaternion.Identity;
+            var objects = new HavokTagfileReader(data, havokOff).ParseAll();
 
-            var scale = new Vector3(
-                MathF.Abs(p[8]) > 0.0001f ? p[8] : 1f,
-                MathF.Abs(p[9]) > 0.0001f ? p[9] : 1f,
-                MathF.Abs(p[10]) > 0.0001f ? p[10] : 1f);
+            var hkSkel = objects.FirstOrDefault(o => o.Class.Name == "hkaSkeleton");
+            if (hkSkel is null)
+                return null;
 
-            bones.Add(new XivBone(i, name, parent, pos, rot, scale));
-            skel.BoneIndexByName[name] = i;
+            var parents = hkSkel.Get<int[]>("parentIndices");
+            var hkBones = hkSkel.Get<HavokTagfileReader.HkObject[]>("bones");
+            var refPose = hkSkel.Get<float[][]>("referencePose");
+            if (parents is null || hkBones is null || refPose is null)
+                return null;
+
+            int count = Math.Min(hkBones.Length, Math.Min(parents.Length, refPose.Length));
+            var bones = new List<XivBone>(count);
+            var skel = new XivSkeleton
+            {
+                RaceCode = raceCode,
+                FaceSkeletonId = faceSkeletonId,
+                Bones = bones
+            };
+
+            for (int i = 0; i < count; i++)
+            {
+                string name = hkBones[i].Get<string>("name") ?? $"bone_{i}";
+                int parent = parents[i];
+                var p = refPose[i];
+
+                var pos = new Vector3(p[0], p[1], p[2]);
+                var rot = new Quaternion(p[4], p[5], p[6], p[7]);
+                if (rot.LengthSquared() > 0.0001f)
+                    rot = Quaternion.Normalize(rot);
+                else
+                    rot = Quaternion.Identity;
+
+                var scale = new Vector3(
+                    MathF.Abs(p[8]) > 0.0001f ? p[8] : 1f,
+                    MathF.Abs(p[9]) > 0.0001f ? p[9] : 1f,
+                    MathF.Abs(p[10]) > 0.0001f ? p[10] : 1f);
+
+                bones.Add(new XivBone(i, name, parent, pos, rot, scale));
+                skel.BoneIndexByName[name] = i;
+            }
+
+            return skel;
         }
-
-        return skel;
+        catch
+        {
+            return null;
+        }
     }
 }

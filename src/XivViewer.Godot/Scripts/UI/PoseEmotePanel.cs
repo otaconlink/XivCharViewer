@@ -50,38 +50,16 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
     private static readonly Dictionary<uint, ImageTexture?> _emoteIconCache = new();
 
-    private static readonly (string BoneName, string LabelPt)[] CuratedBones =
+    private static readonly string[] CuratedBoneNames =
     [
-        ("j_kao", "Cabeça (j_kao)"),
-        ("j_kubi", "Pescoço (j_kubi)"),
-        ("j_f_ago", "Mandíbula / Boca (j_f_ago)"),
-        ("j_f_eye_l", "Olho Esq. (j_f_eye_l)"),
-        ("j_f_eye_r", "Olho Dir. (j_f_eye_r)"),
-        ("j_sebo_c", "Tórax / Peito (j_sebo_c)"),
-        ("j_sebo_b", "Coluna Média (j_sebo_b)"),
-        ("j_sebo_a", "Cintura / Coluna Inf. (j_sebo_a)"),
-        ("j_kosi", "Quadril / Pelve (j_kosi)"),
-        ("n_hara", "Corpo Inteiro / Raiz (n_hara)"),
-        ("j_sako_l", "Clavícula Esq. (j_sako_l)"),
-        ("j_ude_a_l", "Braço Esq. (j_ude_a_l)"),
-        ("j_ude_b_l", "Antebraço Esq. (j_ude_b_l)"),
-        ("j_te_l", "Mão Esq. (j_te_l)"),
-        ("j_sako_r", "Clavícula Dir. (j_sako_r)"),
-        ("j_ude_a_r", "Braço Dir. (j_ude_a_r)"),
-        ("j_ude_b_r", "Antebraço Dir. (j_ude_b_r)"),
-        ("j_te_r", "Mão Dir. (j_te_r)"),
-        ("j_asi_a_l", "Coxa Esq. (j_asi_a_l)"),
-        ("j_asi_b_l", "Joelho Esq. (j_asi_b_l)"),
-        ("j_asi_c_l", "Tornozelo Esq. (j_asi_c_l)"),
-        ("j_asi_a_r", "Coxa Dir. (j_asi_a_r)"),
-        ("j_asi_b_r", "Joelho Dir. (j_asi_b_r)"),
-        ("j_asi_c_r", "Tornozelo Dir. (j_asi_c_r)"),
-        ("j_sippo_a", "Cauda Base (j_sippo_a)"),
-        ("j_sippo_b", "Cauda Meio 1 (j_sippo_b)"),
-        ("j_sippo_c", "Cauda Meio 2 (j_sippo_c)"),
-        ("j_sippo_d", "Cauda Ponta (j_sippo_d)"),
-        ("j_mimi_l", "Orelha Esq. (j_mimi_l)"),
-        ("j_mimi_r", "Orelha Dir. (j_mimi_r)")
+        "j_kao", "j_kubi", "j_f_ago", "j_f_eye_l", "j_f_eye_r",
+        "j_sebo_c", "j_sebo_b", "j_sebo_a", "j_kosi", "n_hara",
+        "j_sako_l", "j_ude_a_l", "j_ude_b_l", "j_te_l",
+        "j_sako_r", "j_ude_a_r", "j_ude_b_r", "j_te_r",
+        "j_asi_a_l", "j_asi_b_l", "j_asi_c_l",
+        "j_asi_a_r", "j_asi_b_r", "j_asi_c_r",
+        "n_sippo_a", "n_sippo_b", "n_sippo_c", "n_sippo_d",
+        "j_mimi_l", "j_mimi_r"
     ];
 
     public PoseEmotePanel()
@@ -105,8 +83,14 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         _emotes.EnsureLoaded();
         _expressions = _emotes.GetFacialExpressions();
         PopulateExpressionDropdown();
-        _summaryLabel.Text = $"{_emotes.TotalCount} emotes • {_expressions.Count} expressões faciais (.pap)";
+        _summaryLabel.Text = L.F("anim.summary", _emotes.TotalCount, _expressions.Count);
         RefreshEmoteList();
+    }
+
+    public override void _ExitTree()
+    {
+        if (_poseController is not null)
+            _poseController.PlaybackTimeUpdated -= OnPlaybackTimeUpdated;
     }
 
     public void UpdateSkeleton(XivSkeleton? skeleton, int raceCode)
@@ -122,18 +106,18 @@ public sealed partial class PoseEmotePanel : VBoxContainer
     {
         _summaryLabel = new Label
         {
-            Text = "Carregando emotes e esqueleto...",
+            Text = L.T("anim.loading"),
             Modulate = new Color(0.65f, 0.85f, 0.72f)
         };
         _summaryLabel.AddThemeFontSizeOverride("font_size", 11);
         AddChild(_summaryLabel);
 
         // === SECTION 1: EMOTE PLAYER ===
-        AddChild(MakeHeader("Emotes do Jogo (.pap)"));
+        AddChild(MakeHeader(L.T("anim.sec.emotes")));
 
         _emoteSearchEdit = new LineEdit
         {
-            PlaceholderText = "Buscar emote (ex: Dance, Cheer, Bow, Wave)...",
+            PlaceholderText = L.T("anim.search.ph"),
             ClearButtonEnabled = true,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
@@ -158,7 +142,8 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         var emoteScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 185),
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true
         };
         emoteBoxPanel.AddChild(emoteScroll);
 
@@ -169,7 +154,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         // Playback Controls
         _playingLabel = new Label
         {
-            Text = "Nenhum emote ativo (Pose Base)",
+            Text = L.T("anim.none_active"),
             Modulate = new Color(0.92f, 0.84f, 0.56f)
         };
         _playingLabel.AddThemeFontSizeOverride("font_size", 12);
@@ -177,21 +162,21 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
         var playRow = new HBoxContainer();
         playRow.AddThemeConstantOverride("separation", 6);
-        _playPauseBtn = new Button { Text = "⏸ Pausar", SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = true };
+        _playPauseBtn = new Button { Text = L.T("anim.pause"), SizeFlagsHorizontal = SizeFlags.ExpandFill, Disabled = true };
         _playPauseBtn.Pressed += () =>
         {
             _poseController?.TogglePlayPause();
             UpdatePlayPauseLabel();
         };
-        var stopBtn = new Button { Text = "⏹ Parar", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var stopBtn = new Button { Text = L.T("anim.stop"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         stopBtn.Pressed += () =>
         {
             _poseController?.StopAnimation();
-            _playingLabel.Text = "Nenhum emote ativo (Pose Base)";
+            _playingLabel.Text = L.T("anim.none_active");
             _playPauseBtn.Disabled = true;
             UpdatePlayPauseLabel();
         };
-        var loopCheck = new CheckBox { Text = "Loop", ButtonPressed = true };
+        var loopCheck = new CheckBox { Text = L.T("anim.loop"), ButtonPressed = true };
         loopCheck.Toggled += on => { if (_poseController is not null) _poseController.Loop = on; };
         playRow.AddChild(_playPauseBtn);
         playRow.AddChild(stopBtn);
@@ -220,7 +205,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
         var speedRow = new HBoxContainer();
         speedRow.AddThemeConstantOverride("separation", 6);
-        var speedTitle = new Label { Text = "Velocidade:", Modulate = new Color(0.8f, 0.84f, 0.92f) };
+        var speedTitle = new Label { Text = L.T("anim.speed"), Modulate = new Color(0.8f, 0.84f, 0.92f) };
         speedTitle.AddThemeFontSizeOverride("font_size", 12);
         speedRow.AddChild(speedTitle);
         var speedSlider = new HSlider { MinValue = 0.1, MaxValue = 2.0, Step = 0.1, Value = 1.0, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ShrinkCenter };
@@ -238,7 +223,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         AddChild(new HSeparator());
 
         // === SECTION 1.5: FACIAL EXPRESSIONS ===
-        AddChild(MakeHeader("Expressão Facial"));
+        AddChild(MakeHeader(L.T("anim.sec.facial")));
 
         _expressionSelector = new OptionButton
         {
@@ -251,7 +236,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
         _autoBlinkCheck = new CheckBox
         {
-            Text = "Piscar olhos automaticamente",
+            Text = L.T("anim.autoblink"),
             ButtonPressed = true,
             ClipText = true,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
@@ -265,7 +250,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         AddChild(new HSeparator());
 
         // === SECTION 2: MANUAL POSE EDITOR ===
-        AddChild(MakeHeader("Editor de Poses Manual (Ossos 3D)"));
+        AddChild(MakeHeader(L.T("anim.sec.pose")));
 
         _boneSelector = new OptionButton
         {
@@ -278,7 +263,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
         _showAllBonesCheck = new CheckBox
         {
-            Text = "Mostrar todos os ossos (100+)",
+            Text = L.T("anim.show_all_bones"),
             ClipText = true,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
@@ -291,7 +276,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
         var boneBtnRow = new HBoxContainer();
         boneBtnRow.AddThemeConstantOverride("separation", 6);
-        var resetBoneBtn = new Button { Text = "Zerar Osso", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var resetBoneBtn = new Button { Text = L.T("anim.reset_bone"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         resetBoneBtn.Pressed += () =>
         {
             var bone = GetSelectedBoneName();
@@ -299,7 +284,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
             _poseController?.SetManualBoneEuler(bone, Vector3.Zero);
             SyncSlidersToSelectedBone();
         };
-        var resetAllPoseBtn = new Button { Text = "Resetar Toda Pose", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var resetAllPoseBtn = new Button { Text = L.T("anim.reset_all"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         resetAllPoseBtn.Pressed += () =>
         {
             _poseController?.ResetManualPose();
@@ -312,14 +297,14 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         // Save / Load Pose JSON (%AppData%\XivCharViewer\Poses)
         var ioRow = new HBoxContainer();
         ioRow.AddThemeConstantOverride("separation", 6);
-        var savePoseBtn = new Button { Text = "Salvar Pose (.json)", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var savePoseBtn = new Button { Text = L.T("anim.save_pose"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         savePoseBtn.Pressed += () =>
         {
             if (_poseController is null) return;
             var saved = _poseController.SavePoseJson($"Pose_{DateTime.Now:HHmmss}");
-            _poseStatusLabel.Text = $"Salvo em: {Path.GetFileName(saved)} (%AppData%\\XivCharViewer\\Poses)";
+            _poseStatusLabel.Text = L.F("anim.pose_saved", Path.GetFileName(saved));
         };
-        var loadPoseBtn = new Button { Text = "Carregar Pose...", SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var loadPoseBtn = new Button { Text = L.T("anim.load_pose"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         loadPoseBtn.Pressed += () =>
         {
             string dir = Path.Combine(
@@ -336,7 +321,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
         _poseStatusLabel = new Label
         {
-            Text = "Dica: você pode pausar um emote e ajustar os ossos manualmente!",
+            Text = L.T("anim.pose_tip"),
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Modulate = new Color(0.72f, 0.78f, 0.88f)
         };
@@ -345,7 +330,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
         _loadPoseDialog = new FileDialog
         {
-            Title = "Carregar Pose (.json)",
+            Title = L.T("anim.load_dialog"),
             Access = FileDialog.AccessEnum.Filesystem,
             FileMode = FileDialog.FileModeEnum.OpenFile,
             Filters = ["*.json ; Poses JSON"],
@@ -355,7 +340,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         {
             _poseController?.LoadPoseJson(path);
             SyncSlidersToSelectedBone();
-            _poseStatusLabel.Text = $"Pose carregada: {Path.GetFileName(path)}";
+            _poseStatusLabel.Text = L.F("anim.pose_loaded", Path.GetFileName(path));
         };
         AddChild(_loadPoseDialog);
     }
@@ -475,16 +460,16 @@ public sealed partial class PoseEmotePanel : VBoxContainer
     private void UpdatePlayPauseLabel()
     {
         if (_poseController is null) return;
-        _playPauseBtn.Text = _poseController.IsPlaying ? "⏸ Pausar" : "▶ Play";
+        _playPauseBtn.Text = _poseController.IsPlaying ? L.T("anim.pause") : L.T("anim.play");
     }
 
     private void PopulateExpressionDropdown()
     {
         _expressionSelector.Clear();
-        _expressionSelector.AddItem("Automática (segue o Emote)", 0);
+        _expressionSelector.AddItem(L.T("anim.expr.auto"), 0);
         _expressionSelector.SetItemMetadata(0, "__AUTO__");
 
-        _expressionSelector.AddItem("Neutra (Sem expressão)", 1);
+        _expressionSelector.AddItem(L.T("anim.expr.neutral"), 1);
         _expressionSelector.SetItemMetadata(1, "__NONE__");
 
         for (int i = 0; i < _expressions.Count; i++)
@@ -541,12 +526,12 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
         if (!_showAllBonesCheck.ButtonPressed)
         {
-            foreach (var (boneName, labelPt) in CuratedBones)
+            foreach (var boneName in CuratedBoneNames)
             {
                 int idx = _currentSkeleton.FindBone(boneName);
                 if (idx >= 0)
                 {
-                    _boneSelector.AddItem(labelPt, idx);
+                    _boneSelector.AddItem(L.T($"bone.{boneName}"), idx);
                     _boneSelector.SetItemMetadata(_boneSelector.ItemCount - 1, boneName);
                 }
             }

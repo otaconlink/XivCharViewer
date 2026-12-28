@@ -31,6 +31,10 @@ window/size/mode=2
 
 project/assembly_name="XivViewer.Godot"
 
+[input_devices]
+
+pointing/emulate_mouse_from_touch=true
+
 [rendering]
 
 anti_aliasing/quality/msaa_3d=2

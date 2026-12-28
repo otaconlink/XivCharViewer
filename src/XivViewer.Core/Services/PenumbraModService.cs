@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using XivViewer.Core.Models;
@@ -29,6 +30,16 @@ public readonly record struct PenumbraImcOverride(
     int MaterialId,
     ushort AttributeMask);
 
+public readonly record struct PenumbraEstManipulation(
+    int RaceCode,
+    ushort SetId,
+    EquipmentSlot Slot,
+    ushort SkelId);
+
+public readonly record struct PenumbraGmpManipulation(
+    ushort SetId,
+    GmpEntry Entry);
+
 public sealed class PenumbraImcGroupSpec
 {
     public ushort PrimaryId { get; init; }
@@ -56,6 +67,8 @@ public sealed class PenumbraVfsState
     public Dictionary<(int RaceCode, ushort SetId, EquipmentSlot Slot), (bool HasMaterial, bool HasModel)> EqdpOverrides { get; } = new();
     public Dictionary<(ushort SetId, EquipmentSlot Slot), ulong> EqpOverrides { get; } = new();
     public Dictionary<(ushort SetId, EquipmentSlot Slot, int Variant), PenumbraImcOverride> ImcOverrides { get; } = new();
+    public Dictionary<(int RaceCode, ushort SetId, EquipmentSlot Slot), ushort> EstOverrides { get; } = new();
+    public Dictionary<ushort, GmpEntry> GmpOverrides { get; } = new();
 
     /// <summary>
     /// Tracks per-mod conflict statistics across stacked mods (higher priority mod wins conflicting files).
@@ -64,7 +77,8 @@ public sealed class PenumbraVfsState
 
     public int TotalFileCount => Files.Count + FileSwaps.Count;
     public int TotalManipulationCount =>
-        AttributeOverrides.Count + ShapeOverrides.Count + EqdpOverrides.Count + EqpOverrides.Count + ImcOverrides.Count;
+        AttributeOverrides.Count + ShapeOverrides.Count + EqdpOverrides.Count +
+        EqpOverrides.Count + ImcOverrides.Count + EstOverrides.Count + GmpOverrides.Count;
 }
 
 public sealed class PenumbraOptionEntry
@@ -80,6 +94,8 @@ public sealed class PenumbraOptionEntry
     public List<PenumbraEqdpManipulation> EqdpManipulations { get; } = new();
     public List<PenumbraEqpManipulation> EqpManipulations { get; } = new();
     public List<PenumbraImcOverride> ImcManipulations { get; } = new();
+    public List<PenumbraEstManipulation> EstManipulations { get; } = new();
+    public List<PenumbraGmpManipulation> GmpManipulations { get; } = new();
 }
 
 public sealed class PenumbraOptionGroup
@@ -125,6 +141,8 @@ public sealed class PenumbraModInfo
     public List<PenumbraEqdpManipulation> DefaultEqdpManipulations { get; } = new();
     public List<PenumbraEqpManipulation> DefaultEqpManipulations { get; } = new();
     public List<PenumbraImcOverride> DefaultImcManipulations { get; } = new();
+    public List<PenumbraEstManipulation> DefaultEstManipulations { get; } = new();
+    public List<PenumbraGmpManipulation> DefaultGmpManipulations { get; } = new();
     public List<PenumbraOptionGroup> Groups { get; } = new();
 
     public int TotalFileCount => DefaultFiles.Count + DefaultFileSwaps.Count
@@ -132,6 +150,58 @@ public sealed class PenumbraModInfo
                         + g.CombiningData.Sum(o => o.Files.Count + o.FileSwaps.Count));
 
     public int ConfigurableGroupCount => Groups.Count(g => !g.IsFixedSingleOption);
+
+    /// <summary>
+    /// True when this mod is installed inside XivCharViewer's own Mods directory (%AppData%\XivCharViewer\Mods)
+    /// and can be safely uninstalled (moved to Recycle Bin) without touching external Penumbra folders.
+    /// </summary>
+    public bool IsLocallyInstalled
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(ModDirectory))
+                return false;
+            string localRoot = Path.GetFullPath(PenumbraModService.LocalImportedModsDirectory)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string modFull = Path.GetFullPath(ModDirectory);
+            return modFull.StartsWith(localRoot, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
+    /// Extracts all hairstyle IDs (e.g. 115 from chara/human/c0801/obj/hair/h0115/...) modified by this mod,
+    /// so the UI can show affected hairstyles and offer a 1-click "Apply Hair #115" button.
+    /// </summary>
+    public List<int> GetAffectedHairIds()
+    {
+        var ids = new HashSet<int>();
+        void ScanPath(string path)
+        {
+            var m = HairPathRegex.Match(path);
+            if (m.Success && int.TryParse(m.Groups[1].Value, out int hairId) && hairId > 0)
+                ids.Add(hairId);
+        }
+        foreach (var k in DefaultFiles.Keys) ScanPath(k);
+        foreach (var k in DefaultFileSwaps.Keys) ScanPath(k);
+        foreach (var g in Groups)
+        {
+            foreach (var o in g.Options)
+            {
+                foreach (var k in o.Files.Keys) ScanPath(k);
+                foreach (var k in o.FileSwaps.Keys) ScanPath(k);
+            }
+            foreach (var o in g.CombiningData)
+            {
+                foreach (var k in o.Files.Keys) ScanPath(k);
+                foreach (var k in o.FileSwaps.Keys) ScanPath(k);
+            }
+        }
+        return ids.OrderBy(x => x).ToList();
+    }
+
+    private static readonly Regex HairPathRegex = new(
+        @"chara/human/c\d{4}/obj/hair/h(\d{4})/",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>
     /// Extracts all equipment (ModelId, EquipmentSlot) pairs affected by this mod's files or manipulations,
@@ -193,7 +263,7 @@ public sealed class PenumbraModInfo
     }
 
     private static readonly Regex EquipPathRegex = new(
-        @"chara/equipment/e(\d{4})/(?:model|material|texture)/.*_e?\d{4}_(met|top|glv|dwn|sho)",
+        @"chara/equipment/e(\d{4})/(?:model|material|texture)/.*e\d{4}_(met|top|glv|dwn|sho)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 }
 
@@ -301,29 +371,108 @@ public static class PenumbraModService
 
         Directory.CreateDirectory(LocalImportedModsDirectory);
         string destDir = Path.Combine(LocalImportedModsDirectory, safeFolder);
-        if (Directory.Exists(destDir))
-            Directory.Delete(destDir, recursive: true);
+        string stagingDir = Path.Combine(LocalImportedModsDirectory, $"._import_{Guid.NewGuid():N}");
 
-        Directory.CreateDirectory(destDir);
-        ZipFile.ExtractToDirectory(pmpFilePath, destDir, overwriteFiles: true);
-
-        // Some .pmp archives wrap contents in a single inner subdirectory containing meta.json — flatten it into destDir
-        if (!File.Exists(Path.Combine(destDir, "meta.json")))
+        try
         {
-            var innerDirs = Directory.GetDirectories(destDir);
-            if (innerDirs.Length == 1 && File.Exists(Path.Combine(innerDirs[0], "meta.json")))
+            Directory.CreateDirectory(stagingDir);
+            ZipFile.ExtractToDirectory(pmpFilePath, stagingDir, overwriteFiles: true);
+
+            // Some .pmp archives wrap contents in a single inner subdirectory containing meta.json — flatten it
+            string sourceRoot = stagingDir;
+            if (!File.Exists(Path.Combine(stagingDir, "meta.json")))
             {
-                string inner = innerDirs[0];
-                foreach (string file in Directory.GetFiles(inner))
-                    File.Move(file, Path.Combine(destDir, Path.GetFileName(file)), overwrite: true);
-                foreach (string dir in Directory.GetDirectories(inner))
-                    Directory.Move(dir, Path.Combine(destDir, Path.GetFileName(dir)));
-                Directory.Delete(inner, recursive: true);
+                var innerDirs = Directory.GetDirectories(stagingDir);
+                if (innerDirs.Length == 1 && File.Exists(Path.Combine(innerDirs[0], "meta.json")))
+                    sourceRoot = innerDirs[0];
+            }
+
+            if (!File.Exists(Path.Combine(sourceRoot, "meta.json")))
+                return null;
+
+            if (Directory.Exists(destDir))
+                Directory.Delete(destDir, recursive: true);
+
+            Directory.Move(sourceRoot, destDir);
+            return LoadModFromDirectory(destDir);
+        }
+        finally
+        {
+            if (Directory.Exists(stagingDir))
+            {
+                try { Directory.Delete(stagingDir, recursive: true); } catch { }
             }
         }
-
-        return LoadModFromDirectory(destDir);
     }
+
+    /// <summary>
+    /// Safely uninstalls a locally imported mod by sending its directory to the Windows Recycle Bin.
+    /// Refuses to delete anything outside XivCharViewer's own %AppData%\XivCharViewer\Mods directory.
+    /// </summary>
+    public static bool UninstallModToRecycleBin(PenumbraModInfo mod, out string? errorMessage)
+    {
+        errorMessage = null;
+        if (!mod.IsLocallyInstalled)
+        {
+            errorMessage = "Only mods installed inside XivCharViewer's Mods folder can be uninstalled here.";
+            return false;
+        }
+
+        string fullPath = Path.GetFullPath(mod.ModDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!Directory.Exists(fullPath))
+            return true;
+
+        if (OperatingSystem.IsWindows())
+        {
+            var op = new SHFILEOPSTRUCT
+            {
+                hwnd = IntPtr.Zero,
+                wFunc = FO_DELETE,
+                pFrom = fullPath + "\0\0",
+                pTo = null,
+                fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT
+            };
+            int res = SHFileOperation(ref op);
+            if (res == 0 && !op.fAnyOperationsAborted && !Directory.Exists(fullPath))
+                return true;
+
+            errorMessage = $"Recycle Bin operation failed (code {res}).";
+            return false;
+        }
+
+        try
+        {
+            Directory.Delete(fullPath, recursive: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+    }
+
+    private const uint FO_DELETE = 0x0003;
+    private const ushort FOF_SILENT = 0x0004;
+    private const ushort FOF_NOCONFIRMATION = 0x0010;
+    private const ushort FOF_ALLOWUNDO = 0x0040;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHFILEOPSTRUCT
+    {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public string pFrom;
+        public string? pTo;
+        public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public string? lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
 
     public static PenumbraModInfo? LoadModFromDirectory(string modDir)
     {
@@ -369,7 +518,8 @@ public static class PenumbraModService
                     defObj, modDir,
                     mod.DefaultFiles, mod.DefaultFileSwaps,
                     mod.DefaultAtrManipulations, mod.DefaultShpManipulations,
-                    mod.DefaultEqdpManipulations, mod.DefaultEqpManipulations, mod.DefaultImcManipulations);
+                    mod.DefaultEqdpManipulations, mod.DefaultEqpManipulations,
+                    mod.DefaultImcManipulations, mod.DefaultEstManipulations, mod.DefaultGmpManipulations);
             }
 
             if (root.TryGetProperty("Groups", out var groupsArr) && groupsArr.ValueKind == JsonValueKind.Array)
@@ -393,7 +543,8 @@ public static class PenumbraModService
                         defDoc.RootElement, modDir,
                         mod.DefaultFiles, mod.DefaultFileSwaps,
                         mod.DefaultAtrManipulations, mod.DefaultShpManipulations,
-                        mod.DefaultEqdpManipulations, mod.DefaultEqpManipulations, mod.DefaultImcManipulations);
+                        mod.DefaultEqdpManipulations, mod.DefaultEqpManipulations,
+                        mod.DefaultImcManipulations, mod.DefaultEstManipulations, mod.DefaultGmpManipulations);
                 }
                 catch { }
             }
@@ -483,6 +634,10 @@ public static class PenumbraModService
                 vfs.EqpOverrides[k] = v;
             foreach (var (k, v) in modLocal.ImcOverrides)
                 vfs.ImcOverrides[k] = v;
+            foreach (var (k, v) in modLocal.EstOverrides)
+                vfs.EstOverrides[k] = v;
+            foreach (var (k, v) in modLocal.GmpOverrides)
+                vfs.GmpOverrides[k] = v;
         }
 
         return vfs;
@@ -497,7 +652,8 @@ public static class PenumbraModService
         ApplyEntry(
             mod.DefaultFiles, mod.DefaultFileSwaps,
             mod.DefaultAtrManipulations, mod.DefaultShpManipulations,
-            mod.DefaultEqdpManipulations, mod.DefaultEqpManipulations, mod.DefaultImcManipulations,
+            mod.DefaultEqdpManipulations, mod.DefaultEqpManipulations,
+            mod.DefaultImcManipulations, mod.DefaultEstManipulations, mod.DefaultGmpManipulations,
             vfs);
 
         Dictionary<string, List<string>>? modSelection = null;
@@ -570,7 +726,8 @@ public static class PenumbraModService
                     ApplyEntry(
                         combo.Files, combo.FileSwaps,
                         combo.AtrManipulations, combo.ShpManipulations,
-                        combo.EqdpManipulations, combo.EqpManipulations, combo.ImcManipulations,
+                        combo.EqdpManipulations, combo.EqpManipulations,
+                        combo.ImcManipulations, combo.EstManipulations, combo.GmpManipulations,
                         vfs);
                 }
                 continue;
@@ -582,7 +739,8 @@ public static class PenumbraModService
                 ApplyEntry(
                     opt.Files, opt.FileSwaps,
                     opt.AtrManipulations, opt.ShpManipulations,
-                    opt.EqdpManipulations, opt.EqpManipulations, opt.ImcManipulations,
+                    opt.EqdpManipulations, opt.EqpManipulations,
+                    opt.ImcManipulations, opt.EstManipulations, opt.GmpManipulations,
                     vfs);
             }
         }
@@ -623,6 +781,8 @@ public static class PenumbraModService
         List<PenumbraEqdpManipulation> srcEqdps,
         List<PenumbraEqpManipulation> srcEqps,
         List<PenumbraImcOverride> srcImcs,
+        List<PenumbraEstManipulation> srcEsts,
+        List<PenumbraGmpManipulation> srcGmps,
         PenumbraVfsState vfs)
     {
         foreach (var (k, v) in srcFiles)
@@ -656,6 +816,14 @@ public static class PenumbraModService
         foreach (var imc in srcImcs)
         {
             vfs.ImcOverrides[(imc.SetId, imc.Slot, imc.Variant)] = imc;
+        }
+        foreach (var est in srcEsts)
+        {
+            vfs.EstOverrides[(est.RaceCode, est.SetId, est.Slot)] = est.SkelId;
+        }
+        foreach (var gmp in srcGmps)
+        {
+            vfs.GmpOverrides[gmp.SetId] = gmp.Entry;
         }
     }
 
@@ -713,7 +881,8 @@ public static class PenumbraModService
                     optEl, modDir,
                     opt.Files, opt.FileSwaps,
                     opt.AtrManipulations, opt.ShpManipulations,
-                    opt.EqdpManipulations, opt.EqpManipulations, opt.ImcManipulations);
+                    opt.EqdpManipulations, opt.EqpManipulations,
+                    opt.ImcManipulations, opt.EstManipulations, opt.GmpManipulations);
                 grp.Options.Add(opt);
             }
         }
@@ -730,7 +899,8 @@ public static class PenumbraModService
                         cEl, modDir,
                         combo.Files, combo.FileSwaps,
                         combo.AtrManipulations, combo.ShpManipulations,
-                        combo.EqdpManipulations, combo.EqpManipulations, combo.ImcManipulations);
+                        combo.EqdpManipulations, combo.EqpManipulations,
+                        combo.ImcManipulations, combo.EstManipulations, combo.GmpManipulations);
                 }
                 grp.CombiningData.Add(combo);
             }
@@ -790,7 +960,9 @@ public static class PenumbraModService
         List<PenumbraShpManipulation> shpOut,
         List<PenumbraEqdpManipulation> eqdpOut,
         List<PenumbraEqpManipulation> eqpOut,
-        List<PenumbraImcOverride> imcOut)
+        List<PenumbraImcOverride> imcOut,
+        List<PenumbraEstManipulation> estOut,
+        List<PenumbraGmpManipulation> gmpOut)
     {
         if (container.TryGetProperty("Files", out var filesObj) && filesObj.ValueKind == JsonValueKind.Object)
         {
@@ -864,9 +1036,53 @@ public static class PenumbraModService
                         TryMapPenumbraRaceCode(raceStr, genderStr, out int raceCode) &&
                         TryMapPenumbraSlot(slotStr, out EquipmentSlot slot))
                     {
-                        bool hasMat = (entryBits & 0x01) != 0;
-                        bool hasMdl = (entryBits & 0x02) != 0;
+                        // Official Penumbra EqdpEntry stores 2 bits per slot shifted by slot index:
+                        // Head=bits 0-1 (1..3), Body=bits 2-3 (4..12), Hands=bits 4-5 (16..48),
+                        // Legs=bits 6-7 (64..192), Feet=bits 8-9 (256..768).
+                        int shift = slot switch
+                        {
+                            EquipmentSlot.Head => 0,
+                            EquipmentSlot.Body => 2,
+                            EquipmentSlot.Hands => 4,
+                            EquipmentSlot.Legs => 6,
+                            EquipmentSlot.Feet => 8,
+                            _ => 0
+                        };
+                        int slotBits = (entryBits >> shift) & 0x03;
+                        if (slotBits == 0 && shift > 0 && entryBits > 0 && entryBits <= 3)
+                            slotBits = entryBits; // Also tolerate unshifted 2-bit values (1..3)
+
+                        bool hasMat = (slotBits & 0x01) != 0;
+                        bool hasMdl = (slotBits & 0x02) != 0;
                         eqdpOut.Add(new PenumbraEqdpManipulation(raceCode, (ushort)setId, slot, hasMat, hasMdl));
+                    }
+                }
+                else if (string.Equals(mType, "Est", StringComparison.OrdinalIgnoreCase))
+                {
+                    string raceStr = GetStringProp(payload, "Race");
+                    string genderStr = GetStringProp(payload, "Gender");
+                    string slotStr = GetStringProp(payload, "Slot");
+                    if (payload.TryGetProperty("SetId", out var setEl) && setEl.TryGetInt32(out int setId) &&
+                        payload.TryGetProperty("Entry", out var entryEl) && entryEl.TryGetUInt16(out ushort skelId) &&
+                        TryMapPenumbraRaceCode(raceStr, genderStr, out int raceCode) &&
+                        TryMapPenumbraSlot(slotStr, out EquipmentSlot slot))
+                    {
+                        estOut.Add(new PenumbraEstManipulation(raceCode, (ushort)setId, slot, skelId));
+                    }
+                }
+                else if (string.Equals(mType, "Gmp", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (payload.TryGetProperty("SetId", out var setEl) && setEl.TryGetUInt16(out ushort setId) &&
+                        payload.TryGetProperty("Entry", out var gmpEl) && gmpEl.ValueKind == JsonValueKind.Object)
+                    {
+                        bool enabled = gmpEl.TryGetProperty("Enabled", out var enEl) && enEl.ValueKind == JsonValueKind.True;
+                        bool animated = gmpEl.TryGetProperty("Animated", out var anEl) && anEl.ValueKind == JsonValueKind.True;
+                        ushort rotA = gmpEl.TryGetProperty("RotationA", out var raEl) && raEl.TryGetUInt16(out ushort ra) ? ra : (ushort)0;
+                        ushort rotB = gmpEl.TryGetProperty("RotationB", out var rbEl) && rbEl.TryGetUInt16(out ushort rb) ? rb : (ushort)0;
+                        ushort rotC = gmpEl.TryGetProperty("RotationC", out var rcEl) && rcEl.TryGetUInt16(out ushort rc) ? rc : (ushort)0;
+                        byte unkA = gmpEl.TryGetProperty("UnknownA", out var uaEl) && uaEl.TryGetByte(out byte ua) ? ua : (byte)0;
+                        byte unkB = gmpEl.TryGetProperty("UnknownB", out var ubEl) && ubEl.TryGetByte(out byte ub) ? ub : (byte)0;
+                        gmpOut.Add(new PenumbraGmpManipulation(setId, new GmpEntry(enabled, animated, rotA, rotB, rotC, unkA, unkB)));
                     }
                 }
                 else if (string.Equals(mType, "Eqp", StringComparison.OrdinalIgnoreCase))
@@ -900,8 +1116,14 @@ public static class PenumbraModService
 
     private static bool TryMapPenumbraRaceCode(string race, string gender, out int raceCode)
     {
-        bool female = string.Equals(gender, "Female", StringComparison.OrdinalIgnoreCase);
-        raceCode = race.Trim().ToLowerInvariant() switch
+        bool female = string.Equals(gender, "Female", StringComparison.OrdinalIgnoreCase) ||
+                      race.Contains("Female", StringComparison.OrdinalIgnoreCase);
+        string cleanRace = race.Replace(" ", "", StringComparison.Ordinal)
+                               .Replace("'", "", StringComparison.Ordinal)
+                               .Replace("Female", "", StringComparison.OrdinalIgnoreCase)
+                               .Replace("Male", "", StringComparison.OrdinalIgnoreCase)
+                               .Trim().ToLowerInvariant();
+        raceCode = cleanRace switch
         {
             "midlander" => female ? 201 : 101,
             "highlander" => female ? 401 : 301,

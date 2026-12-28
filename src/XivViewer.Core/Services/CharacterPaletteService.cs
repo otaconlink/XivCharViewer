@@ -116,16 +116,14 @@ public sealed class CharacterPaletteService
     }
 
     /// <summary>
-    /// Computes segment-length multiplier for tail (n_sippo_b..e) or Viera ears (j_zer*_b_l/r) from TailOrEarLength (0..100).
-    /// Applied to child-segment local positions so only length changes (thickness stays 1.0x with zero emote shear).
+    /// Computes official FFXIV segment-length multiplier for tail (n_sippo_b..e) or Viera ears (j_zer*_b_l/r)
+    /// from TailOrEarLength (0..100). Matches human.cmp's authentic [0.60 .. 1.00] range (100 = full 1.0x bind length,
+    /// 50 = 0.80x default, 0 = 0.60x shortest) so tails never over-stretch beyond in-game proportions!
     /// </summary>
     public float ComputeTailOrEarScale(XivClan clan, XivGender gender, int lengthSlider0To100)
     {
         float t = Math.Clamp(lengthSlider0To100 / 100f, 0f, 1f);
-        if (PathResolver.HasVieraEars(clan))
-            return 0.65f + 0.70f * t; // 0.65x .. 1.35x segment length (~80%..120% visual Viera ear length)
-
-        return 0.55f + 0.90f * t; // 0.55x .. 1.45x segment length (~66%..134% visual tail length)
+        return 0.60f + 0.40f * t;
     }
 
     private static int GetTribeGenderBaseBlock(XivClan clan, XivGender gender)

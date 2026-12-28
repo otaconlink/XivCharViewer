@@ -182,9 +182,25 @@ var celataItem = new EquipmentItem(99902, "Bronze Celata", 0, EquipmentSlot.Head
 var miqoHelmState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1 };
 miqoHelmState.Equipment[EquipmentSlot.Head] = new EquippedSlotState { Item = celataItem };
 var helmParts = modelDec.DecodeCharacter(miqoHelmState, equipment);
-int helmFaceTris = helmParts.First(p => p.PartSlot == "Face").Meshes.Sum(m => m.Indices.Length / 3);
-Assert(helmParts.All(p => p.PartSlot != "Hair") && helmFaceTris == bareFaceTris - 34,
-    $"Closed helmet e0003 hides Hair & Miqo'te Face ear flaps atr_top ({bareFaceTris} -> {helmFaceTris} tris)");
+Assert(helmParts.All(p => p.PartSlot != "Hair") && helmParts.All(p => p.PartSlot != "Face"),
+    "Closed helmet e0003 (HeadShowHead=0) hides both Hair & Face to prevent face clipping");
+
+var abyssosHelm = new EquipmentItem(99906, "Abyssos Helm of Maiming", 0, EquipmentSlot.Head, 806, 2, 0, 1, EquipRestrictionFlags.Unrestricted, "");
+var abyssosState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1, Facewear = equipment.GetFacewearById(1) };
+abyssosState.Equipment[EquipmentSlot.Head] = new EquippedSlotState { Item = abyssosHelm };
+var abyssosParts = modelDec.DecodeCharacter(abyssosState, equipment);
+Assert(abyssosParts.All(p => p.PartSlot != "Face") && abyssosParts.All(p => p.PartSlot != "Gear_Facewear"),
+    "Full-face Abyssos Helm e0806 hides Face and Facewear cleanly (zero clipping)");
+
+var gmpForVisorFace = new GmpService(game);
+var visorHelm = new EquipmentItem(99907, "Adamantite Helm of Fending", 0, EquipmentSlot.Head, 247, 1, 0, 1, EquipRestrictionFlags.Unrestricted, "");
+var visorHelmState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1, VisorOpen = false };
+visorHelmState.Equipment[EquipmentSlot.Head] = new EquippedSlotState { Item = visorHelm };
+var visorClosedParts = modelDec.DecodeCharacter(visorHelmState, equipment, gmpForVisorFace);
+visorHelmState.VisorOpen = true;
+var visorOpenParts = modelDec.DecodeCharacter(visorHelmState, equipment, gmpForVisorFace);
+Assert(visorClosedParts.All(p => p.PartSlot != "Face") && visorOpenParts.Any(p => p.PartSlot == "Face"),
+    "Mechanical /visor helmet e0247 hides Face when visor is closed and reveals Face when /visor is open");
 
 var fatCatHood = new EquipmentItem(99903, "Fat Cat Hood", 0, EquipmentSlot.Head, 6154, 1, 0, 1, EquipRestrictionFlags.Unrestricted, "");
 var miqoHoodState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1 };
@@ -442,5 +458,188 @@ int vieraZeraBL = vieraSkel.FindBone("j_zera_b_l");
 int vieraZeraBR = vieraSkel.FindBone("j_zera_b_r");
 Assert(vieraZeraBL >= 0 && vieraZeraBR >= 0 && vieraSkel.Bones[vieraZeraBL].LocalPos.X > 0.1f,
     "Viera skeleton exposes +X ear length segment bones j_zera_b_l & j_zera_b_r");
+
+// 13. Localization checks (Português BR, English, 日本語)
+Assert(L.SupportedLanguages.Length == 3, "Localization supports all 3 README languages (pt-BR, en, ja)");
+L.SetLanguage("pt-BR");
+Assert(L.CurrentLanguage == "pt-BR" && L.T("tab.character.title") == "PERSONAGEM" && EquipmentSlot.Head.ToLocalizedName() == "Cabeça",
+    "Localization pt-BR resolves UI labels & equipment slots");
+L.SetLanguage("en");
+Assert(L.CurrentLanguage == "en" && L.T("tab.character.title") == "CHARACTER" && EquipmentSlot.Head.ToLocalizedName() == "Head",
+    "Localization en resolves UI labels & equipment slots");
+L.SetLanguage("ja");
+Assert(L.CurrentLanguage == "ja" && L.T("tab.character.title") == "キャラクター" && EquipmentSlot.Head.ToLocalizedName() == "頭",
+    "Localization ja resolves Japanese UI labels & equipment slots");
+Assert(L.T("hint.xbox").Contains("[RS]") && L.T("hint.xbox").Contains("[LB/RB]"),
+    "Xbox controller hint string includes expected button labels across languages");
+L.SetLanguage("pt-BR");
+
+// 14. Penumbra slot-shifted Eqdp (Body=12, Legs=192, Feet=768), Est, Gmp, EquipPathRegex & chained FileSwap
+string tmpShiftRoot = Path.Combine(Path.GetTempPath(), $"XivPenumbraShiftTest_{Guid.NewGuid():N}");
+string tmpShiftDir = Path.Combine(tmpShiftRoot, "ShiftMod");
+try
+{
+    Directory.CreateDirectory(tmpShiftDir);
+    File.WriteAllBytes(Path.Combine(tmpShiftDir, "dummy.mdl"), [1, 2, 3, 4]);
+    File.WriteAllText(Path.Combine(tmpShiftDir, "meta.json"), """
+    {
+      "FileVersion": 4,
+      "Name": "Slot-Shifted EQDP Test",
+      "Default": {
+        "Files": {
+          "chara/equipment/e6144/model/c0201e6144_top.mdl": "dummy.mdl",
+          "chara/equipment/e6144/model/c0201e6144_dwn.mdl": "dummy.mdl",
+          "chara/equipment/e6144/model/c0201e6144_sho.mdl": "dummy.mdl"
+        },
+        "FileSwaps": {
+          "chara/equipment/e6144/model/chained_swap.mdl": "chara/equipment/e6144/model/c0201e6144_top.mdl"
+        },
+        "Manipulations": [
+          { "Type": "Eqdp", "Manipulation": { "Entry": 12, "Gender": "Female", "Race": "Midlander", "SetId": 6144, "Slot": "Body" } },
+          { "Type": "Eqdp", "Manipulation": { "Entry": 0, "Gender": "Female", "Race": "Miqote", "SetId": 6144, "Slot": "Body" } },
+          { "Type": "Eqdp", "Manipulation": { "Entry": 192, "Gender": "Female", "Race": "Midlander", "SetId": 6144, "Slot": "Legs" } },
+          { "Type": "Eqdp", "Manipulation": { "Entry": 0, "Gender": "Female", "Race": "Miqote", "SetId": 6144, "Slot": "Legs" } },
+          { "Type": "Eqdp", "Manipulation": { "Entry": 768, "Gender": "Female", "Race": "Midlander", "SetId": 6144, "Slot": "Feet" } },
+          { "Type": "Eqdp", "Manipulation": { "Entry": 0, "Gender": "Female", "Race": "Miqote", "SetId": 6144, "Slot": "Feet" } },
+          { "Type": "Est", "Manipulation": { "Entry": 0, "Gender": "Female", "Race": "Miqote", "SetId": 397, "Slot": "Head" } },
+          { "Type": "Gmp", "Manipulation": { "SetId": 649, "Entry": { "Enabled": true, "Animated": true, "RotationA": 45, "RotationB": 0, "RotationC": 0, "UnknownA": 0, "UnknownB": 0 } } }
+        ]
+      }
+    }
+    """);
+
+    var shiftMod = PenumbraModService.LoadModFromDirectory(tmpShiftDir)!;
+    var targets = shiftMod.GetAffectedEquipmentTargets();
+    Assert(targets.Contains((6144, EquipmentSlot.Body)) && targets.Contains((6144, EquipmentSlot.Legs)) && targets.Contains((6144, EquipmentSlot.Feet)),
+        "Penumbra EquipPathRegex detects c0201e6144_top/dwn/sho.mdl paths cleanly");
+
+    var shiftVfs = PenumbraModService.BuildVfsState([shiftMod], [shiftMod.FolderName]);
+    Assert(shiftVfs.EqdpOverrides[(201, 6144, EquipmentSlot.Body)] == (true, true) &&
+           shiftVfs.EqdpOverrides[(201, 6144, EquipmentSlot.Legs)] == (true, true) &&
+           shiftVfs.EqdpOverrides[(201, 6144, EquipmentSlot.Feet)] == (true, true) &&
+           shiftVfs.EqdpOverrides[(801, 6144, EquipmentSlot.Body)] == (false, false),
+        "Penumbra slot-shifted Eqdp (Body=12, Legs=192, Feet=768) decodes HasMaterial=true & HasModel=true for c0201");
+
+    game.SetModOverrides(shiftVfs);
+    Assert(PathResolver.ResolveEquipmentModelPath(game, 801, 6144, EquipmentSlot.Body) == "chara/equipment/e6144/model/c0201e6144_top.mdl" &&
+           PathResolver.ResolveEquipmentModelPath(game, 801, 6144, EquipmentSlot.Legs) == "chara/equipment/e6144/model/c0201e6144_dwn.mdl" &&
+           PathResolver.ResolveEquipmentModelPath(game, 801, 6144, EquipmentSlot.Feet) == "chara/equipment/e6144/model/c0201e6144_sho.mdl",
+        "Miqo'te F (c0801) resolves modded c0201e6144 Body/Legs/Feet cleanly with slot-shifted Eqdp");
+    Assert(game.FileExists("chara/equipment/e6144/model/chained_swap.mdl"),
+        "Chained FileSwap -> modded disk file resolves cleanly via GameDataService");
+    Assert(gmpService.GetVisorEntry(649).Enabled && gmpService.GetVisorEntry(649).RotationA == 45,
+        "Penumbra Gmp manipulation overrides /visor parameters cleanly");
+    Assert(gmpService.ResolveHeadExtraSkeletonPath(game, 397, 801) is null,
+        "Penumbra Est manipulation (Entry=0) disables Head extra skeleton cleanly");
+    game.ClearModOverrides();
+}
+finally
+{
+    if (Directory.Exists(tmpShiftRoot)) Directory.Delete(tmpShiftRoot, recursive: true);
+}
+
+// 15. Dawntrail / Penumbra BC7 (0x6432) & BC5 (0x6230) GPU texture passthrough + Official Tail Idle Curve & Scale
+string tmpTexDir = Path.Combine(Path.GetTempPath(), $"XivTexTest_{Guid.NewGuid():N}");
+try
+{
+    Directory.CreateDirectory(tmpTexDir);
+    // Synthetic 8x8 BC7 (0x6432) with 2 file mips where OffsetToSurface[1] mimics TexTools' bogus 4-Bpp offset (past EOF!)
+    // while real mip1 (filled with 0xAA) is packed contiguously at offset 80 + 64!
+    byte[] fakeBc7 = new byte[80 + 64 + 16];
+    BitConverter.GetBytes(0x6432u).CopyTo(fakeBc7, 4);
+    BitConverter.GetBytes((ushort)8).CopyTo(fakeBc7, 8);
+    BitConverter.GetBytes((ushort)8).CopyTo(fakeBc7, 10);
+    BitConverter.GetBytes((ushort)1).CopyTo(fakeBc7, 12);
+    fakeBc7[14] = 2; // mipCount = 2
+    BitConverter.GetBytes(80).CopyTo(fakeBc7, 28);         // mip0 offset
+    BitConverter.GetBytes(999999).CopyTo(fakeBc7, 32);     // bogus out-of-bounds TexTools mip1 offset!
+    Array.Fill<byte>(fakeBc7, 0xAA, 80 + 64, 16);          // real contiguous mip1 bytes
+    string bc7File = Path.Combine(tmpTexDir, "test_bc7_m.tex");
+    string bc7IdFile = Path.Combine(tmpTexDir, "test_bc7_index.tex");
+    File.WriteAllBytes(bc7File, fakeBc7);
+    File.WriteAllBytes(bc7IdFile, fakeBc7);
+
+    // Synthetic 8x8 BC5 (0x6230) single-mip normal map
+    byte[] fakeBc5 = new byte[80 + 64];
+    BitConverter.GetBytes(0x6230u).CopyTo(fakeBc5, 4);
+    BitConverter.GetBytes((ushort)8).CopyTo(fakeBc5, 8);
+    BitConverter.GetBytes((ushort)8).CopyTo(fakeBc5, 10);
+    BitConverter.GetBytes((ushort)1).CopyTo(fakeBc5, 12);
+    fakeBc5[14] = 1;
+    BitConverter.GetBytes(80).CopyTo(fakeBc5, 28);
+    string bc5File = Path.Combine(tmpTexDir, "test_bc5_n.tex");
+    File.WriteAllBytes(bc5File, fakeBc5);
+
+    var texVfs = new PenumbraVfsState();
+    texVfs.Files["chara/equipment/e9998/texture/test_m.tex"] = bc7File;
+    texVfs.Files["chara/equipment/e9998/texture/test_index.tex"] = bc7IdFile;
+    texVfs.Files["chara/equipment/e9998/texture/test_n.tex"] = bc5File;
+    game.SetModOverrides(texVfs);
+
+    var decBc7Mask = texDec.Decode("chara/equipment/e9998/texture/test_m.tex");
+    Assert(decBc7Mask is not null && decBc7Mask.PixelFormat == TexturePixelFormat.Bc7 && decBc7Mask.HasMipmaps &&
+           decBc7Mask.RgbaData.Length == 112 && decBc7Mask.RgbaData[64] == 0xAA,
+        $"BC7 (0x6432) mask texture recovers contiguous mip1 even with bogus TexTools header offsets ({decBc7Mask?.RgbaData.Length} B)");
+    var decBc7Id = texDec.Decode("chara/equipment/e9998/texture/test_index.tex");
+    Assert(decBc7Id is not null && decBc7Id.PixelFormat == TexturePixelFormat.Bc7 && !decBc7Id.HasMipmaps && decBc7Id.RgbaData.Length == 64,
+        $"BC7 (0x6432) _index.tex extracted sharp mip0 only ({decBc7Id?.RgbaData.Length} B)");
+    var decBc5 = texDec.Decode("chara/equipment/e9998/texture/test_n.tex");
+    Assert(decBc5 is not null && decBc5.PixelFormat == TexturePixelFormat.Bc5 && decBc5.RgbaData.Length == 64,
+        $"BC5 (0x6230) normal map extracted cleanly ({decBc5?.RgbaData.Length} B)");
+    game.ClearModOverrides();
+}
+finally
+{
+    if (Directory.Exists(tmpTexDir)) Directory.Delete(tmpTexDir, recursive: true);
+}
+
+var miqoTailIdle = splineDec.DecodeTailIdleClip(801);
+Assert(miqoTailIdle is not null && miqoTailIdle.Tracks.ContainsKey("n_sippo_a") && miqoTailIdle.Tracks.ContainsKey("n_sippo_d"),
+    $"Miqo'te F resident/idle.pap tail curve decoded ({miqoTailIdle?.Tracks.Count} tail tracks, {miqoTailIdle?.Duration:F2}s)");
+float tailMin = palettes.ComputeTailOrEarScale(XivClan.SeekerOfTheSun, XivGender.Female, 0);
+float tailMid = palettes.ComputeTailOrEarScale(XivClan.SeekerOfTheSun, XivGender.Female, 50);
+float tailMax = palettes.ComputeTailOrEarScale(XivClan.SeekerOfTheSun, XivGender.Female, 100);
+Assert(MathF.Abs(tailMin - 0.60f) < 0.001f && MathF.Abs(tailMid - 0.80f) < 0.001f && MathF.Abs(tailMax - 1.00f) < 0.001f,
+    $"Tail length scale matches official human.cmp range ({tailMin:F2}x .. {tailMid:F2}x .. {tailMax:F2}x)");
+
+// 16. Havok v5 tagfile header, corrupt modded .sklb vanilla fallback, GetAffectedHairIds & Uninstall safety guard
+byte[] hkV5Minimal = [
+    0x1E, 0x0D, 0xB0, 0xCA, 0xCE, 0xFA, 0x11, 0xD0, // magic
+    0x02, 0x0A,                                       // TAG_FILE_INFO, version=5
+    0x1C, (byte)'h', (byte)'k', (byte)'_', (byte)'2', (byte)'0', (byte)'1', (byte)'4',
+    (byte)'.', (byte)'1', (byte)'.', (byte)'0', (byte)'-', (byte)'r', (byte)'1', // "hk_2014.1.0-r1" (len 14)
+    0x0E                                              // TAG_EOF (7 << 1)
+];
+var hkV5Parsed = new HavokTagfileReader(hkV5Minimal, 0).ParseAll();
+Assert(hkV5Parsed.Count == 0, "HavokTagfileReader parses Havok v5 TAG_FILE_INFO SDK version string without throwing");
+
+string tmpSklDir = Path.Combine(Path.GetTempPath(), $"XivSklFallback_{Guid.NewGuid():N}");
+try
+{
+    Directory.CreateDirectory(tmpSklDir);
+    string badSkl = Path.Combine(tmpSklDir, "bad.sklb");
+    File.WriteAllBytes(badSkl, [0x73, 0x6B, 0x6C, 0x62, 0x30, 0x30, 0x33, 0x31, 0, 0, 0, 0, 16, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
+    var badSklVfs = new PenumbraVfsState();
+    badSklVfs.Files["chara/human/c0801/skeleton/base/b0001/skl_c0801b0001.sklb"] = badSkl;
+    game.SetModOverrides(badSklVfs);
+    skelDec.ClearCaches();
+    var fallbackSkel = skelDec.GetBaseSkeleton(801);
+    Assert(fallbackSkel is not null && fallbackSkel.Bones.Count > 90,
+        $"SkeletonDecoder safely falls back to vanilla .sklb ({fallbackSkel?.Bones.Count} bones) if a modded .sklb is unreadable");
+    game.ClearModOverrides();
+    skelDec.ClearCaches();
+
+    var hairTestMod = new PenumbraModInfo { FolderName = "ExternalHairMod", ModDirectory = tmpSklDir, Name = "External Hair" };
+    hairTestMod.DefaultFiles["chara/human/c0801/obj/hair/h0115/model/c0801h0115_hir.mdl"] = badSkl;
+    hairTestMod.DefaultFiles["chara/human/c1701/obj/hair/h0007/model/c1701h0007_hir.mdl"] = badSkl;
+    var affectedHairs = hairTestMod.GetAffectedHairIds();
+    Assert(affectedHairs.SequenceEqual([7, 115]), "PenumbraModInfo.GetAffectedHairIds detects modified hairstyles (h0007, h0115)");
+    Assert(!hairTestMod.IsLocallyInstalled && !PenumbraModService.UninstallModToRecycleBin(hairTestMod, out _),
+        "UninstallModToRecycleBin refuses to delete external directories outside XivCharViewer\\Mods");
+}
+finally
+{
+    if (Directory.Exists(tmpSklDir)) Directory.Delete(tmpSklDir, recursive: true);
+}
 
 Console.WriteLine($"\nALL {passed} CHECKS PASSED!");

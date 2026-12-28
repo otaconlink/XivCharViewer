@@ -434,6 +434,26 @@ public sealed class DawntrailMdlParser
                         resolvedMatPath = PathResolver.ResolveMaterialPath(
                             _data, modelPath, matName, variant: 1, targetRaceCode, targetBodyId);
                     decodedMat = resolvedMatPath is not null ? _materials.Decode(resolvedMatPath) : null;
+
+                    // If a modded body-framework skin material (e.g. _bibo.mtrl / _tbse.mtrl / _gen3.mtrl) exists
+                    // but its external texture dependency pack is not installed (0 textures resolved), fall back cleanly
+                    // to the character's vanilla racial skin material (_a.mtrl) instead of rendering flat untextured skin!
+                    if (decodedMat is not null &&
+                        decodedMat.ShaderPackageName.Contains("skin", StringComparison.OrdinalIgnoreCase) &&
+                        decodedMat.DiffuseTexture is null &&
+                        decodedMat.NormalTexture is null &&
+                        decodedMat.MaskTexture is null &&
+                        targetRaceCode.HasValue &&
+                        !matName.EndsWith("_a.mtrl", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var vanillaSkinPath = PathResolver.ResolveMaterialPath(
+                            _data, modelPath, $"/mt_c{targetRaceCode.Value:D4}b{targetBodyId:D4}_a.mtrl",
+                            variant: 1, targetRaceCode, targetBodyId);
+                        var vanillaMat = vanillaSkinPath is not null ? _materials.Decode(vanillaSkinPath) : null;
+                        if (vanillaMat is not null)
+                            decodedMat = vanillaMat;
+                    }
+
                     materialCache[matName] = decodedMat;
                 }
             }

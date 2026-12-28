@@ -87,15 +87,20 @@ public sealed class ModelDecoder
         return part;
     }
 
-    public List<DecodedPart> DecodeCharacter(CharacterState state, EquipmentCatalog? equipmentCatalog = null)
+    public List<DecodedPart> DecodeCharacter(CharacterState state, EquipmentCatalog? equipmentCatalog = null, GmpService? gmpService = null)
     {
         int targetRace = PathResolver.GetRaceCode(state.Clan, state.Gender);
         int targetBodyId = PathResolver.GetBodySkinMaterialId(state.Clan);
         var basePaths = PathResolver.ResolveCharacterModelPaths(_data, state);
         var parts = new List<DecodedPart>(8);
 
-        // Determine whole-slot visibility from EQP (e.g. hooded cowls hiding Head, robes hiding Tail/Legs, helmets hiding Hair/Viera Ears)
+        // Determine whole-slot visibility from EQP (e.g. hooded cowls hiding Head, robes hiding Tail/Legs, helmets hiding Face/Hair/Viera Ears)
         bool tailVisible = PathResolver.HasTail(state.Clan) && !_eqp.DoesEquipmentHideTail(state);
+        bool headHasMechVisor = state.Equipment.TryGetValue(EquipmentSlot.Head, out var headEqForVisor) &&
+                                headEqForVisor.Item is not null &&
+                                headEqForVisor.Item.CanBeEquippedBy(state.Clan, state.Gender) &&
+                                (gmpService?.GetVisorEntry(headEqForVisor.Item.ModelId).HasMechanicalRotation ?? false);
+        bool hideFullFace = _eqp.DoesHeadHideFace(state) && !(state.VisorOpen && headHasMechVisor);
         bool hideFullHair = _eqp.DoesHeadHideHair(state);
         bool hideVieraEars = _eqp.DoesHeadHideVieraEars(state);
         bool hideHeadSlot = _eqp.DoesBodyHideHead(state);
@@ -122,6 +127,8 @@ public sealed class ModelDecoder
         // 1. Non-equipment parts (Face, Hair, Tail, Ear)
         foreach (var slotName in new[] { "Face", "Hair", "Tail", "Ear" })
         {
+            if (slotName == "Face" && hideFullFace)
+                continue;
             if (slotName == "Hair" && hideFullHair)
                 continue;
             if (slotName == "Tail" && !tailVisible)
@@ -214,8 +221,8 @@ public sealed class ModelDecoder
             }
         }
 
-        // 3. Dawntrail 7.0+ Facewear (Glasses bonus slot — rendered alongside Head equipment!)
-        if (state.Facewear is { ModelId: > 0 } facewear)
+        // 3. Dawntrail 7.0+ Facewear (Glasses bonus slot — hidden beneath full-face helmets!)
+        if (!hideFullFace && state.Facewear is { ModelId: > 0 } facewear)
         {
             var fwPath = PathResolver.ResolveEquipmentModelPath(_data, targetRace, facewear.ModelId, EquipmentSlot.Head);
             if (fwPath is not null)

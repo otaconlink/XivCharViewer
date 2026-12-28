@@ -14,6 +14,7 @@ public sealed partial class PluginsPanel : VBoxContainer
     public event Action<GlamourerDesignEntry, bool, bool>? GlamourerDesignApplied;
     public event Action<PenumbraVfsState, string>? PenumbraVfsChanged;
     public event Action<EquipmentItem>? EquipItemRequested;
+    public event Action<int>? ApplyHairRequested;
     public event Action<string>? StatusMessage;
 
     private AppSettings _settings = new();
@@ -46,7 +47,11 @@ public sealed partial class PluginsPanel : VBoxContainer
     private CheckButton _penEnableToggle = null!;
     private VBoxContainer _penBody = null!;
     private Label _penDirLabel = null!;
+    private Label _penInstallDirLabel = null!;
     private Label _penVfsSummaryLabel = null!;
+    private Button _importPmpBtn = null!;
+    private Button _browsePenBtn = null!;
+    private bool _isPmpDialogOpen;
     private LineEdit _penSearchEdit = null!;
     private VBoxContainer _penListBox = null!;
     private List<PenumbraModInfo> _penMods = new();
@@ -57,6 +62,8 @@ public sealed partial class PluginsPanel : VBoxContainer
     private FileDialog _glamDirDialog = null!;
     private FileDialog _penDirDialog = null!;
     private FileDialog _pmpFileDialog = null!;
+    private ConfirmationDialog _uninstallConfirmDialog = null!;
+    private PenumbraModInfo? _pendingUninstallMod;
 
     public PluginsPanel()
     {
@@ -69,7 +76,8 @@ public sealed partial class PluginsPanel : VBoxContainer
         CharacterState state,
         CharacterCatalog catalog,
         CharacterPaletteService palettes,
-        EquipmentCatalog equipment)
+        EquipmentCatalog equipment,
+        bool applyVfsOnInit = true)
     {
         _settings = settings;
         _state = state;
@@ -91,7 +99,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         UpdateAccordionHeaders();
         RefreshGlamourerDesigns();
-        RefreshPenumbraMods(applyVfs: _settings.EnablePenumbraIntegration);
+        RefreshPenumbraMods(applyVfs: applyVfsOnInit && _settings.EnablePenumbraIntegration);
     }
 
     private void BuildUI()
@@ -108,12 +116,12 @@ public sealed partial class PluginsPanel : VBoxContainer
         _penSection.Visible = _penExpanded;
 
         string gArrow = _glamExpanded ? "▾" : "▸";
-        string gState = _settings.EnableGlamourerIntegration ? "● Ativo" : "○ Desativado";
+        string gState = _settings.EnableGlamourerIntegration ? L.T("plug.active") : L.T("plug.inactive");
         _glamAccordionBtn.Text = $"{gArrow}  Glamourer   ({gState})";
         XivTheme.StylePillActionButton(_glamAccordionBtn, highlighted: _settings.EnableGlamourerIntegration);
 
         string pArrow = _penExpanded ? "▾" : "▸";
-        string pState = _settings.EnablePenumbraIntegration ? "● Ativo" : "○ Desativado";
+        string pState = _settings.EnablePenumbraIntegration ? L.T("plug.active") : L.T("plug.inactive");
         _penAccordionBtn.Text = $"{pArrow}  Penumbra Mods   ({pState})";
         XivTheme.StylePillActionButton(_penAccordionBtn, highlighted: _settings.EnablePenumbraIntegration);
     }
@@ -155,7 +163,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         _glamEnableToggle = new CheckButton
         {
-            Text = "Habilitar integração com Glamourer",
+            Text = L.T("plug.glam.enable"),
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
         _glamEnableToggle.AddThemeFontSizeOverride("font_size", 12);
@@ -172,7 +180,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         var hint = new Label
         {
-            Text = "Permite listar, carregar e salvar presets do Glamourer salvos no PC, além de importar/exportar strings Base64 (incluindo Facewear e /visor).",
+            Text = L.T("plug.glam.hint"),
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Modulate = XivTheme.TextMuted
         };
@@ -186,9 +194,9 @@ public sealed partial class PluginsPanel : VBoxContainer
         // Apply Options Row
         var applyRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         applyRow.AddThemeConstantOverride("separation", 10);
-        _glamApplyCustCheck = new CheckBox { Text = "Aplicar Aparência", ButtonPressed = true };
+        _glamApplyCustCheck = new CheckBox { Text = L.T("plug.glam.apply_cust"), ButtonPressed = true };
         _glamApplyCustCheck.AddThemeFontSizeOverride("font_size", 11);
-        _glamApplyEquipCheck = new CheckBox { Text = "Aplicar Roupas/Óculos", ButtonPressed = true };
+        _glamApplyEquipCheck = new CheckBox { Text = L.T("plug.glam.apply_equip"), ButtonPressed = true };
         _glamApplyEquipCheck.AddThemeFontSizeOverride("font_size", 11);
         applyRow.AddChild(_glamApplyCustCheck);
         applyRow.AddChild(_glamApplyEquipCheck);
@@ -201,13 +209,13 @@ public sealed partial class PluginsPanel : VBoxContainer
         b64Vbox.AddThemeConstantOverride("separation", 6);
         b64Card.AddChild(b64Vbox);
 
-        var b64Title = new Label { Text = "Importar / Exportar Design (Base64)", Modulate = XivTheme.TextGold };
+        var b64Title = new Label { Text = L.T("plug.glam.b64_title"), Modulate = XivTheme.TextGold };
         b64Title.AddThemeFontSizeOverride("font_size", 12);
         b64Vbox.AddChild(b64Title);
 
         _glamBase64Edit = new LineEdit
         {
-            PlaceholderText = "Cole aqui a string Base64 (ou JSON) do Glamourer...",
+            PlaceholderText = L.T("plug.glam.b64_ph"),
             ClearButtonEnabled = true,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
@@ -217,7 +225,7 @@ public sealed partial class PluginsPanel : VBoxContainer
         b64BtnRow.AddThemeConstantOverride("separation", 6);
         b64Vbox.AddChild(b64BtnRow);
 
-        var pasteBtn = new Button { Text = "Colar", TooltipText = "Colar da área de transferência e importar" };
+        var pasteBtn = new Button { Text = L.T("plug.glam.paste") };
         pasteBtn.AddThemeFontSizeOverride("font_size", 11);
         XivTheme.StylePillActionButton(pasteBtn);
         pasteBtn.Pressed += () =>
@@ -233,7 +241,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         var importB64Btn = new Button
         {
-            Text = "Importar Base64",
+            Text = L.T("plug.glam.import_b64"),
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
         importB64Btn.AddThemeFontSizeOverride("font_size", 11);
@@ -243,8 +251,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         var exportB64Btn = new Button
         {
-            Text = "Copiar Base64",
-            TooltipText = "Exportar personagem + roupas + Facewear + /visor como string Base64 do Glamourer"
+            Text = L.T("plug.glam.copy_b64")
         };
         exportB64Btn.AddThemeFontSizeOverride("font_size", 11);
         XivTheme.StylePillActionButton(exportB64Btn);
@@ -262,19 +269,19 @@ public sealed partial class PluginsPanel : VBoxContainer
         pcHeader.AddThemeConstantOverride("separation", 6);
         var pcTitle = new Label
         {
-            Text = "Presets do Glamourer no PC",
+            Text = L.T("plug.glam.pc_title"),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             Modulate = XivTheme.TextGold
         };
         pcTitle.AddThemeFontSizeOverride("font_size", 12);
         pcHeader.AddChild(pcTitle);
 
-        var refreshGlamBtn = new Button { Text = "↻", CustomMinimumSize = new Vector2(30, 0), TooltipText = "Recarregar pasta do Glamourer" };
+        var refreshGlamBtn = new Button { Text = "↻", CustomMinimumSize = new Vector2(30, 0) };
         XivTheme.StylePillActionButton(refreshGlamBtn);
         refreshGlamBtn.Pressed += RefreshGlamourerDesigns;
         pcHeader.AddChild(refreshGlamBtn);
 
-        var browseGlamBtn = new Button { Text = "Pasta...", TooltipText = "Selecionar pasta de designs do Glamourer" };
+        var browseGlamBtn = new Button { Text = L.T("plug.glam.folder") };
         browseGlamBtn.AddThemeFontSizeOverride("font_size", 11);
         XivTheme.StylePillActionButton(browseGlamBtn);
         browseGlamBtn.Pressed += () =>
@@ -288,7 +295,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         _glamDirLabel = new Label
         {
-            Text = "Pasta não detectada",
+            Text = "—",
             Modulate = XivTheme.TextMuted,
             ClipText = true,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
@@ -301,10 +308,10 @@ public sealed partial class PluginsPanel : VBoxContainer
         saveRow.AddThemeConstantOverride("separation", 6);
         _glamSaveNameEdit = new LineEdit
         {
-            PlaceholderText = "Nome para salvar novo preset...",
+            PlaceholderText = L.T("plug.glam.save_ph"),
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        var saveGlamBtn = new Button { Text = "Salvar (.json)" };
+        var saveGlamBtn = new Button { Text = L.T("plug.glam.save_json") };
         saveGlamBtn.AddThemeFontSizeOverride("font_size", 11);
         XivTheme.StylePillActionButton(saveGlamBtn);
         saveGlamBtn.Pressed += SaveCurrentAsGlamourerDesign;
@@ -314,7 +321,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         _glamSearchEdit = new LineEdit
         {
-            PlaceholderText = "Filtrar presets salvos do Glamourer...",
+            PlaceholderText = L.T("plug.glam.filter_ph"),
             ClearButtonEnabled = true
         };
         _glamSearchEdit.TextChanged += _ => RenderGlamourerList();
@@ -323,7 +330,8 @@ public sealed partial class PluginsPanel : VBoxContainer
         var glamScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 240),
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true
         };
         pcVbox.AddChild(glamScroll);
 
@@ -366,8 +374,8 @@ public sealed partial class PluginsPanel : VBoxContainer
             _glamListBox.AddChild(new Label
             {
                 Text = _glamDesigns.Count == 0
-                    ? "Nenhum preset .json do Glamourer encontrado nesta pasta."
-                    : "Nenhum preset corresponde à busca.",
+                    ? L.T("plug.glam.none")
+                    : L.T("plug.glam.no_match"),
                 AutowrapMode = TextServer.AutowrapMode.WordSmart,
                 Modulate = XivTheme.TextMuted
             });
@@ -400,7 +408,7 @@ public sealed partial class PluginsPanel : VBoxContainer
             col.AddChild(subLbl);
             row.AddChild(col);
 
-            var loadBtn = new Button { Text = "Carregar", CustomMinimumSize = new Vector2(72, 28) };
+            var loadBtn = new Button { Text = L.T("plug.glam.load"), CustomMinimumSize = new Vector2(72, 28) };
             loadBtn.AddThemeFontSizeOverride("font_size", 11);
             XivTheme.StylePillActionButton(loadBtn);
             loadBtn.Pressed += () => ApplyGlamourerDesign(captured);
@@ -415,7 +423,7 @@ public sealed partial class PluginsPanel : VBoxContainer
         var parsed = GlamourerService.ParseBase64OrJson(_glamBase64Edit.Text);
         if (parsed is null)
         {
-            StatusMessage?.Invoke("String Base64/JSON do Glamourer inválida.");
+            StatusMessage?.Invoke(L.T("plug.glam.invalid"));
             return;
         }
         ApplyGlamourerDesign(parsed);
@@ -442,7 +450,7 @@ public sealed partial class PluginsPanel : VBoxContainer
             includeEquipment: _glamApplyEquipCheck.ButtonPressed);
         _glamBase64Edit.Text = b64;
         DisplayServer.ClipboardSet(b64);
-        StatusMessage?.Invoke("Design do Glamourer (Base64) copiado para a área de transferência!");
+        StatusMessage?.Invoke(L.T("plug.glam.copied"));
     }
 
     private void SaveCurrentAsGlamourerDesign()
@@ -507,7 +515,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         _penEnableToggle = new CheckButton
         {
-            Text = "Habilitar integração com Penumbra",
+            Text = L.T("plug.pen.enable"),
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
         _penEnableToggle.AddThemeFontSizeOverride("font_size", 12);
@@ -523,7 +531,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         var hint = new Label
         {
-            Text = "Carrega mods locais do Penumbra (ou pacotes .pmp importados) em um VFS somente-leitura, sobrepondo .mdl, .mtrl, .tex e .sklb sem alterar o jogo.",
+            Text = L.T("plug.pen.hint"),
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Modulate = XivTheme.TextMuted
         };
@@ -544,33 +552,35 @@ public sealed partial class PluginsPanel : VBoxContainer
         header.AddThemeConstantOverride("separation", 6);
         var title = new Label
         {
-            Text = "Mods do Penumbra (VFS)",
+            Text = L.T("plug.pen.title"),
             SizeFlagsHorizontal = SizeFlags.ExpandFill,
             Modulate = XivTheme.TextGold
         };
         title.AddThemeFontSizeOverride("font_size", 12);
         header.AddChild(title);
 
-        var refreshPenBtn = new Button { Text = "↻", CustomMinimumSize = new Vector2(30, 0), TooltipText = "Reescanear pasta de mods do Penumbra" };
+        var refreshPenBtn = new Button { Text = "↻", CustomMinimumSize = new Vector2(30, 0) };
         XivTheme.StylePillActionButton(refreshPenBtn);
         refreshPenBtn.Pressed += () => RefreshPenumbraMods(applyVfs: true);
         header.AddChild(refreshPenBtn);
 
-        var browsePenBtn = new Button { Text = "Pasta...", TooltipText = "Selecionar pasta raiz de mods do Penumbra" };
-        browsePenBtn.AddThemeFontSizeOverride("font_size", 11);
-        XivTheme.StylePillActionButton(browsePenBtn);
-        browsePenBtn.Pressed += () =>
+        _browsePenBtn = new Button { Text = L.T("plug.glam.folder") };
+        _browsePenBtn.AddThemeFontSizeOverride("font_size", 11);
+        XivTheme.StylePillActionButton(_browsePenBtn);
+        _browsePenBtn.Pressed += () =>
         {
+            if (_penDirDialog.Visible) return;
+            _browsePenBtn.Disabled = true;
             if (!string.IsNullOrEmpty(_settings.PenumbraModsDirectory) && Directory.Exists(_settings.PenumbraModsDirectory))
                 _penDirDialog.CurrentDir = _settings.PenumbraModsDirectory;
             _penDirDialog.PopupCentered(new Vector2I(720, 480));
         };
-        header.AddChild(browsePenBtn);
+        header.AddChild(_browsePenBtn);
         modsVbox.AddChild(header);
 
         _penDirLabel = new Label
         {
-            Text = "Pasta de mods não detectada",
+            Text = "—",
             Modulate = XivTheme.TextMuted,
             ClipText = true,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
@@ -578,24 +588,59 @@ public sealed partial class PluginsPanel : VBoxContainer
         _penDirLabel.AddThemeFontSizeOverride("font_size", 10);
         modsVbox.AddChild(_penDirLabel);
 
+        // Always show where imported .pmp mods are installed on disk + 1-click Open Folder button
+        var installRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        installRow.AddThemeConstantOverride("separation", 6);
+        string localModsDir = PenumbraModService.LocalImportedModsDirectory;
+        _penInstallDirLabel = new Label
+        {
+            Text = L.F("plug.pen.install_dir", localModsDir),
+            TooltipText = localModsDir,
+            Modulate = XivTheme.TextMuted,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        _penInstallDirLabel.AddThemeFontSizeOverride("font_size", 10);
+        installRow.AddChild(_penInstallDirLabel);
+
+        var openModsDirBtn = new Button
+        {
+            Text = $"📂 {L.T("plug.pen.open_dir")}",
+            TooltipText = L.T("plug.pen.open_dir.tip")
+        };
+        openModsDirBtn.AddThemeFontSizeOverride("font_size", 10);
+        XivTheme.StylePillActionButton(openModsDirBtn);
+        openModsDirBtn.Pressed += () =>
+        {
+            Directory.CreateDirectory(PenumbraModService.LocalImportedModsDirectory);
+            OS.ShellOpen(PenumbraModService.LocalImportedModsDirectory);
+        };
+        installRow.AddChild(openModsDirBtn);
+        modsVbox.AddChild(installRow);
+
         var actionRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         actionRow.AddThemeConstantOverride("separation", 6);
 
-        var importPmpBtn = new Button
+        _importPmpBtn = new Button
         {
-            Text = "Importar .pmp...",
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            TooltipText = "Extrair e importar um pacote de mod Penumbra (.pmp) para %AppData%\\XivCharViewer\\Mods"
+            Text = L.T("plug.pen.import_pmp"),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        importPmpBtn.AddThemeFontSizeOverride("font_size", 11);
-        XivTheme.StylePillActionButton(importPmpBtn, highlighted: true);
-        importPmpBtn.Pressed += () => _pmpFileDialog.PopupCentered(new Vector2I(720, 480));
-        actionRow.AddChild(importPmpBtn);
+        _importPmpBtn.AddThemeFontSizeOverride("font_size", 11);
+        XivTheme.StylePillActionButton(_importPmpBtn, highlighted: true);
+        _importPmpBtn.Pressed += () =>
+        {
+            if (_isPmpDialogOpen || _pmpFileDialog.Visible) return;
+            _isPmpDialogOpen = true;
+            _importPmpBtn.Disabled = true;
+            _pmpFileDialog.PopupCentered(new Vector2I(720, 480));
+        };
+        actionRow.AddChild(_importPmpBtn);
 
         var disableAllBtn = new Button
         {
-            Text = "Desativar Todos",
-            TooltipText = "Desativar todos os mods e voltar ao visual original (vanilla)"
+            Text = L.T("plug.pen.disable_all")
         };
         disableAllBtn.AddThemeFontSizeOverride("font_size", 11);
         XivTheme.StylePillActionButton(disableAllBtn);
@@ -603,15 +648,15 @@ public sealed partial class PluginsPanel : VBoxContainer
         {
             _settings.EnabledPenumbraMods.Clear();
             AppSettingsService.Save(_settings);
-            RenderPenumbraList();
             ApplyPenumbraVfs();
+            RenderPenumbraList();
         };
         actionRow.AddChild(disableAllBtn);
         modsVbox.AddChild(actionRow);
 
         _penVfsSummaryLabel = new Label
         {
-            Text = "0 mods ativos • Visual original (vanilla)",
+            Text = L.T("plug.pen.vanilla"),
             Modulate = XivTheme.AccentAether
         };
         _penVfsSummaryLabel.AddThemeFontSizeOverride("font_size", 11);
@@ -619,7 +664,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         var prioHint = new Label
         {
-            Text = "Prioridade: mods no topo (#1) sobrescrevem os de baixo apenas nos arquivos em conflito. Clique em ⚙ para opções e itens afetados.",
+            Text = L.T("plug.pen.prio_hint"),
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Modulate = XivTheme.TextMuted
         };
@@ -628,7 +673,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         _penSearchEdit = new LineEdit
         {
-            PlaceholderText = "Filtrar mods instalados...",
+            PlaceholderText = L.T("plug.pen.filter_ph"),
             ClearButtonEnabled = true
         };
         _penSearchEdit.TextChanged += _ => RenderPenumbraList();
@@ -637,7 +682,8 @@ public sealed partial class PluginsPanel : VBoxContainer
         var penScroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 300),
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true
         };
         modsVbox.AddChild(penScroll);
 
@@ -686,8 +732,8 @@ public sealed partial class PluginsPanel : VBoxContainer
             _penListBox.AddChild(new Label
             {
                 Text = _penMods.Count == 0
-                    ? "Nenhum mod Penumbra encontrado. Selecione a pasta de mods ou clique em 'Importar .pmp...'."
-                    : "Nenhum mod corresponde à busca.",
+                    ? L.T("plug.pen.none")
+                    : L.T("plug.pen.no_match"),
                 AutowrapMode = TextServer.AutowrapMode.WordSmart,
                 Modulate = XivTheme.TextMuted
             });
@@ -701,7 +747,8 @@ public sealed partial class PluginsPanel : VBoxContainer
             bool isEnabled = enabledIdx >= 0;
             bool isExpanded = _expandedModFolders.Contains(captured.FolderName);
             var affectedItems = ResolveAffectedItems(captured);
-            bool hasDetails = captured.ConfigurableGroupCount > 0 || affectedItems.Count > 0;
+            var affectedHairs = captured.GetAffectedHairIds();
+            bool hasDetails = captured.ConfigurableGroupCount > 0 || affectedItems.Count > 0 || affectedHairs.Count > 0;
 
             _lastVfs.ConflictsByMod.TryGetValue(captured.FolderName, out var conflictInfo);
             int totalConflicts = (conflictInfo?.FilesWon ?? 0) + (conflictInfo?.FilesOverridden ?? 0);
@@ -757,7 +804,7 @@ public sealed partial class PluginsPanel : VBoxContainer
                 {
                     Text = isExpanded ? "▾" : "⚙",
                     CustomMinimumSize = new Vector2(26, 24),
-                    TooltipText = $"Opções ({captured.ConfigurableGroupCount}) e itens afetados ({affectedItems.Count})"
+                    TooltipText = $"Opções ({captured.ConfigurableGroupCount}) • Itens/Cabelos ({affectedItems.Count + affectedHairs.Count})"
                 };
                 optBtn.AddThemeFontSizeOverride("font_size", 10);
                 optBtn.Pressed += () =>
@@ -769,9 +816,28 @@ public sealed partial class PluginsPanel : VBoxContainer
                 topRow.AddChild(optBtn);
             }
 
+            if (captured.IsLocallyInstalled)
+            {
+                var delBtn = new Button
+                {
+                    Text = "🗑",
+                    CustomMinimumSize = new Vector2(26, 24),
+                    TooltipText = L.T("plug.pen.uninstall.tip")
+                };
+                delBtn.AddThemeFontSizeOverride("font_size", 11);
+                delBtn.Pressed += () =>
+                {
+                    _pendingUninstallMod = captured;
+                    _uninstallConfirmDialog.Title = L.T("plug.pen.uninstall.title");
+                    _uninstallConfirmDialog.DialogText = L.F("plug.pen.uninstall.body", captured.Name, captured.ModDirectory);
+                    _uninstallConfirmDialog.PopupCentered(new Vector2I(460, 150));
+                };
+                topRow.AddChild(delBtn);
+            }
+
             itemBox.AddChild(topRow);
 
-            // Expanded mod details: Changed Items (with 1-click Equip) + Option groups (grouped by Penumbra PageNames)
+            // Expanded mod details: Changed Items / Hairstyles (with 1-click Equip/Apply) + Option groups (grouped by Penumbra PageNames)
             if (isExpanded && hasDetails)
             {
                 var optCard = CreateCard();
@@ -783,7 +849,7 @@ public sealed partial class PluginsPanel : VBoxContainer
                 {
                     var cLbl = new Label
                     {
-                        Text = $"⚡ Conflitos: vence {conflictInfo.FilesWon}, sobrescrito {conflictInfo.FilesOverridden} ({string.Join(", ", conflictInfo.ConflictsWithMods)})",
+                        Text = L.F("plug.pen.conflicts", conflictInfo.FilesWon, conflictInfo.FilesOverridden, string.Join(", ", conflictInfo.ConflictsWithMods)),
                         AutowrapMode = TextServer.AutowrapMode.WordSmart,
                         Modulate = new Color(1.0f, 0.78f, 0.35f)
                     };
@@ -791,16 +857,42 @@ public sealed partial class PluginsPanel : VBoxContainer
                     optVbox.AddChild(cLbl);
                 }
 
-                if (affectedItems.Count > 0)
+                if (affectedItems.Count > 0 || affectedHairs.Count > 0)
                 {
                     var itemsHeader = new Label
                     {
-                        Text = "── Itens Afetados ──",
+                        Text = L.T("plug.pen.affected_items"),
                         Modulate = XivTheme.AccentAether,
                         ClipText = true
                     };
                     itemsHeader.AddThemeFontSizeOverride("font_size", 10);
                     optVbox.AddChild(itemsHeader);
+
+                    foreach (int hairId in affectedHairs.Take(6))
+                    {
+                        int capHairId = hairId;
+                        var hRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+                        hRow.AddThemeConstantOverride("separation", 4);
+
+                        var hLbl = new Label
+                        {
+                            Text = L.F("plug.pen.hair_item", capHairId),
+                            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                            ClipText = true,
+                            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+                            Modulate = XivTheme.TextPrimary
+                        };
+                        hLbl.AddThemeFontSizeOverride("font_size", 10);
+                        hRow.AddChild(hLbl);
+
+                        var hBtn = new Button { Text = L.T("plug.pen.apply_hair"), CustomMinimumSize = new Vector2(64, 22) };
+                        hBtn.AddThemeFontSizeOverride("font_size", 10);
+                        XivTheme.StylePillActionButton(hBtn, highlighted: true);
+                        hBtn.Pressed += () => ApplyHairRequested?.Invoke(capHairId);
+                        hRow.AddChild(hBtn);
+
+                        optVbox.AddChild(hRow);
+                    }
 
                     foreach (var eqItem in affectedItems.Take(6))
                     {
@@ -810,7 +902,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
                         var eqLbl = new Label
                         {
-                            Text = $"{capItem.Name} ({capItem.Slot.ToDisplayNamePt()})",
+                            Text = $"{capItem.Name} ({capItem.Slot.ToLocalizedName()})",
                             SizeFlagsHorizontal = SizeFlags.ExpandFill,
                             ClipText = true,
                             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
@@ -819,7 +911,7 @@ public sealed partial class PluginsPanel : VBoxContainer
                         eqLbl.AddThemeFontSizeOverride("font_size", 10);
                         eqRow.AddChild(eqLbl);
 
-                        var eqBtn = new Button { Text = "Equipar", CustomMinimumSize = new Vector2(62, 22) };
+                        var eqBtn = new Button { Text = L.T("plug.pen.equip"), CustomMinimumSize = new Vector2(64, 22) };
                         eqBtn.AddThemeFontSizeOverride("font_size", 10);
                         XivTheme.StylePillActionButton(eqBtn, highlighted: true);
                         eqBtn.Pressed += () => EquipItemRequested?.Invoke(capItem);
@@ -985,9 +1077,9 @@ public sealed partial class PluginsPanel : VBoxContainer
         {
             _lastVfs = new PenumbraVfsState();
             _penVfsSummaryLabel.Text = _settings.EnablePenumbraIntegration
-                ? "0 mods ativos • Visual original (vanilla)"
-                : "Integração Penumbra desativada • Visual original";
-            PenumbraVfsChanged?.Invoke(_lastVfs, "VFS Penumbra desativado");
+                ? L.T("plug.pen.vanilla")
+                : L.T("plug.pen.disabled");
+            PenumbraVfsChanged?.Invoke(_lastVfs, _penVfsSummaryLabel.Text);
             return;
         }
 
@@ -999,7 +1091,7 @@ public sealed partial class PluginsPanel : VBoxContainer
 
         int activeCount = _settings.EnabledPenumbraMods.Count(f => _penMods.Any(m => m.FolderName.Equals(f, StringComparison.OrdinalIgnoreCase)));
         string manipText = vfs.TotalManipulationCount > 0 ? $" • {vfs.TotalManipulationCount} manip(s)" : string.Empty;
-        string summary = $"{activeCount} mod(s) ativo(s) • {vfs.TotalFileCount} arquivo(s){manipText}";
+        string summary = L.F("plug.pen.summary", activeCount, vfs.TotalFileCount, manipText);
         _penVfsSummaryLabel.Text = summary;
         PenumbraVfsChanged?.Invoke(vfs, summary);
     }
@@ -1030,10 +1122,13 @@ public sealed partial class PluginsPanel : VBoxContainer
         };
         _penDirDialog.DirSelected += dir =>
         {
+            _browsePenBtn.Disabled = false;
             _settings.PenumbraModsDirectory = dir;
             AppSettingsService.Save(_settings);
             RefreshPenumbraMods(applyVfs: _settings.EnablePenumbraIntegration);
         };
+        _penDirDialog.Canceled += () => _browsePenBtn.Disabled = false;
+        _penDirDialog.VisibilityChanged += () => { if (!_penDirDialog.Visible) _browsePenBtn.Disabled = false; };
         AddChild(_penDirDialog);
 
         _pmpFileDialog = new FileDialog
@@ -1044,6 +1139,13 @@ public sealed partial class PluginsPanel : VBoxContainer
             Filters = ["*.pmp ; Penumbra Mod Package (*.pmp)", "*.zip ; Arquivo ZIP de Mod (*.zip)"],
             UseNativeDialog = true
         };
+        void UnlockImportBtn()
+        {
+            _isPmpDialogOpen = false;
+            _importPmpBtn.Disabled = false;
+        }
+        _pmpFileDialog.Canceled += UnlockImportBtn;
+        _pmpFileDialog.VisibilityChanged += () => { if (!_pmpFileDialog.Visible) UnlockImportBtn(); };
         _pmpFileDialog.FileSelected += path =>
         {
             try
@@ -1066,8 +1168,39 @@ public sealed partial class PluginsPanel : VBoxContainer
             {
                 StatusMessage?.Invoke($"Erro ao importar .pmp: {ex.Message}");
             }
+            finally
+            {
+                UnlockImportBtn();
+            }
         };
         AddChild(_pmpFileDialog);
+
+        _uninstallConfirmDialog = new ConfirmationDialog
+        {
+            Title = L.T("plug.pen.uninstall.title")
+        };
+        _uninstallConfirmDialog.Confirmed += () =>
+        {
+            var target = _pendingUninstallMod;
+            _pendingUninstallMod = null;
+            if (target is null) return;
+
+            if (PenumbraModService.UninstallModToRecycleBin(target, out var err))
+            {
+                _settings.EnabledPenumbraMods.RemoveAll(x => x.Equals(target.FolderName, StringComparison.OrdinalIgnoreCase));
+                _settings.PenumbraModOptions.Remove(target.FolderName);
+                _expandedModFolders.Remove(target.FolderName);
+                AppSettingsService.Save(_settings);
+                RefreshPenumbraMods(applyVfs: _settings.EnablePenumbraIntegration);
+                StatusMessage?.Invoke(L.F("plug.pen.uninstalled", target.Name));
+            }
+            else
+            {
+                StatusMessage?.Invoke(L.F("plug.pen.uninstall_err", err ?? "Unknown error"));
+            }
+        };
+        _uninstallConfirmDialog.Canceled += () => _pendingUninstallMod = null;
+        AddChild(_uninstallConfirmDialog);
     }
 
     private static PanelContainer CreateCard()

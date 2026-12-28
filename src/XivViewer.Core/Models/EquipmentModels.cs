@@ -25,13 +25,15 @@ public static class EquipmentSlotExtensions
 
     public static int ToImcPartIndex(this EquipmentSlot slot) => (int)slot;
 
-    public static string ToDisplayNamePt(this EquipmentSlot slot) => slot switch
+    public static string ToDisplayNamePt(this EquipmentSlot slot) => slot.ToLocalizedName();
+
+    public static string ToLocalizedName(this EquipmentSlot slot) => slot switch
     {
-        EquipmentSlot.Head => "Cabeça",
-        EquipmentSlot.Body => "Tronco",
-        EquipmentSlot.Hands => "Mãos",
-        EquipmentSlot.Legs => "Pernas",
-        EquipmentSlot.Feet => "Pés",
+        EquipmentSlot.Head => Services.L.T("slot.head"),
+        EquipmentSlot.Body => Services.L.T("slot.body"),
+        EquipmentSlot.Hands => Services.L.T("slot.hands"),
+        EquipmentSlot.Legs => Services.L.T("slot.legs"),
+        EquipmentSlot.Feet => Services.L.T("slot.feet"),
         _ => slot.ToString()
     };
 }

@@ -73,7 +73,8 @@ public sealed partial class PalettePickerControl : VBoxContainer
         var scroll = new ScrollContainer
         {
             CustomMinimumSize = new Vector2(0, 220),
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true
         };
         _gridPanel.AddChild(scroll);
 
@@ -102,9 +103,9 @@ public sealed partial class PalettePickerControl : VBoxContainer
             var c = palette[i];
             var btn = new Button
             {
-                CustomMinimumSize = new Vector2(36, 22),
+                CustomMinimumSize = new Vector2(36, 24),
                 TooltipText = $"{_title} #{idx + 1} (RGB {c.R}, {c.G}, {c.B})",
-                FocusMode = FocusModeEnum.None
+                FocusMode = FocusModeEnum.All
             };
             ApplySwatchStyle(btn, c, idx == _selectedIndex);
             btn.Pressed += () => SelectIndex(idx, notify: true);
@@ -140,10 +141,36 @@ public sealed partial class PalettePickerControl : VBoxContainer
             ColorSelected?.Invoke(_selectedIndex, _palette[_selectedIndex]);
     }
 
+    public bool IsOpen => _gridPanel.Visible;
+
+    /// <summary>
+    /// Collapses the palette grid if expanded and returns D-Pad focus cleanly to its header button.
+    /// </summary>
+    public bool CloseAndRefocus()
+    {
+        if (!_gridPanel.Visible)
+            return false;
+
+        _gridPanel.Visible = false;
+        UpdateHeaderPreview();
+        _headerButton.GrabFocus();
+        return true;
+    }
+
     private void ToggleExpanded()
     {
         _gridPanel.Visible = !_gridPanel.Visible;
         UpdateHeaderPreview();
+
+        if (_gridPanel.Visible && InputModeManager.IsGamepad && _selectedIndex >= 0 && _selectedIndex < _swatchButtons.Count)
+        {
+            var targetSwatch = _swatchButtons[_selectedIndex];
+            Callable.From(() =>
+            {
+                if (IsInstanceValid(targetSwatch))
+                    targetSwatch.GrabFocus();
+            }).CallDeferred();
+        }
     }
 
     private void UpdateHeaderPreview()
@@ -184,8 +211,16 @@ public sealed partial class PalettePickerControl : VBoxContainer
             BorderWidthBottom = isSelected ? 2 : 1
         };
 
+        var focus = (StyleBoxFlat)style.Duplicate();
+        focus.BorderColor = new Color(1f, 1f, 1f);
+        focus.BorderWidthLeft = 3;
+        focus.BorderWidthRight = 3;
+        focus.BorderWidthTop = 3;
+        focus.BorderWidthBottom = 3;
+
         btn.AddThemeStyleboxOverride("normal", style);
         btn.AddThemeStyleboxOverride("hover", style);
         btn.AddThemeStyleboxOverride("pressed", style);
+        btn.AddThemeStyleboxOverride("focus", focus);
     }
 }

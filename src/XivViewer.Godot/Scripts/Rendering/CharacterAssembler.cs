@@ -205,7 +205,13 @@ public sealed class CharacterAssembler
         {
             var sm = new ShaderMaterial { Shader = _eyeShader };
             if (diffuseTex is not null) { sm.SetShaderParameter("base_tex", diffuseTex); sm.SetShaderParameter("has_base_tex", true); }
-            if (normalTex is not null) { sm.SetShaderParameter("norm_tex", normalTex); sm.SetShaderParameter("has_norm_tex", true); }
+            if (normalTex is not null)
+            {
+                sm.SetShaderParameter("norm_tex", normalTex);
+                sm.SetShaderParameter("has_norm_tex", true);
+                if (mesh.Material?.NormalTexture?.PixelFormat == TexturePixelFormat.Bc5)
+                    sm.SetShaderParameter("norm_is_two_channel", true);
+            }
             if (maskTex is not null) { sm.SetShaderParameter("mask_tex", maskTex); sm.SetShaderParameter("has_mask_tex", true); }
             sm.SetShaderParameter("eye_color_left", ToGodotColor(state.EyeColor));
             sm.SetShaderParameter("eye_color_right", ToGodotColor(state.EnableOddEyes ? state.EyeRightColor : state.EyeColor));
@@ -245,6 +251,12 @@ public sealed class CharacterAssembler
             sm.SetShaderParameter("highlight_color", ToGodotColor(state.HairHighlightColor));
             sm.SetShaderParameter("enable_highlights", state.EnableHairHighlights);
             sm.SetShaderParameter("use_alpha_scissor", normalTex is not null);
+            if (partSlot == "Tail")
+            {
+                // Soften alpha scissor on furry tails (e.g. Miqo'te EnableTranslucency=true) so the tapered tip never clips hollow
+                sm.SetShaderParameter("alpha_threshold", 0.14f);
+                sm.SetShaderParameter("normal_strength", 1.15f);
+            }
             return sm;
         }
 
@@ -253,7 +265,13 @@ public sealed class CharacterAssembler
         {
             var sm = new ShaderMaterial { Shader = _skinShader };
             if (diffuseTex is not null) { sm.SetShaderParameter("base_tex", diffuseTex); sm.SetShaderParameter("has_base_tex", true); }
-            if (normalTex is not null) { sm.SetShaderParameter("norm_tex", normalTex); sm.SetShaderParameter("has_norm_tex", true); }
+            if (normalTex is not null)
+            {
+                sm.SetShaderParameter("norm_tex", normalTex);
+                sm.SetShaderParameter("has_norm_tex", true);
+                if (mesh.Material?.NormalTexture?.PixelFormat == TexturePixelFormat.Bc5)
+                    sm.SetShaderParameter("norm_is_two_channel", true);
+            }
             if (maskTex is not null) { sm.SetShaderParameter("mask_tex", maskTex); sm.SetShaderParameter("has_mask_tex", true); }
             sm.SetShaderParameter("skin_color", ToGodotColor(state.SkinColor));
 
@@ -283,7 +301,13 @@ public sealed class CharacterAssembler
         {
             var sm = new ShaderMaterial { Shader = _gearShader };
             if (diffuseTex is not null) { sm.SetShaderParameter("base_tex", diffuseTex); sm.SetShaderParameter("has_base_tex", true); }
-            if (normalTex is not null) { sm.SetShaderParameter("norm_tex", normalTex); sm.SetShaderParameter("has_norm_tex", true); }
+            if (normalTex is not null)
+            {
+                sm.SetShaderParameter("norm_tex", normalTex);
+                sm.SetShaderParameter("has_norm_tex", true);
+                if (mesh.Material?.NormalTexture?.PixelFormat == TexturePixelFormat.Bc5)
+                    sm.SetShaderParameter("norm_is_two_channel", true);
+            }
             if (maskTex is not null) { sm.SetShaderParameter("mask_tex", maskTex); sm.SetShaderParameter("has_mask_tex", true); }
             if (idTex is not null) { sm.SetShaderParameter("id_tex", idTex); sm.SetShaderParameter("has_id_tex", true); }
 
