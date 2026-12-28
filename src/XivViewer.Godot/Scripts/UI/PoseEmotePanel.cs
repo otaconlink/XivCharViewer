@@ -22,8 +22,10 @@ public sealed partial class PoseEmotePanel : VBoxContainer
     private int _currentFaceSkelId = 2;
 
     private Label _summaryLabel = null!;
+    private OptionButton _groupFilter = null!;
     private LineEdit _emoteSearchEdit = null!;
     private VBoxContainer _emoteListBox = null!;
+    private readonly HashSet<EmoteGroup> _collapsedGroups = new();
     private Label _playingLabel = null!;
     private Button _playPauseBtn = null!;
     private HSlider _timelineSlider = null!;
@@ -82,6 +84,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         _poseController.PlaybackTimeUpdated += OnPlaybackTimeUpdated;
         _emotes.EnsureLoaded();
         _expressions = _emotes.GetFacialExpressions();
+        PopulateGroupDropdown();
         PopulateExpressionDropdown();
         _summaryLabel.Text = L.F("anim.summary", _emotes.TotalCount, _expressions.Count);
         RefreshEmoteList();
@@ -114,6 +117,22 @@ public sealed partial class PoseEmotePanel : VBoxContainer
 
         // === SECTION 1: EMOTE PLAYER ===
         AddChild(MakeHeader(L.T("anim.sec.emotes")));
+
+        var groupRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        groupRow.AddThemeConstantOverride("separation", 6);
+        var grpLbl = new Label { Text = L.T("anim.grp.label"), Modulate = XivTheme.TextGold };
+        grpLbl.AddThemeFontSizeOverride("font_size", 11);
+        _groupFilter = new OptionButton
+        {
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _groupFilter.AddThemeFontSizeOverride("font_size", 11);
+        _groupFilter.ItemSelected += _ => RefreshEmoteList();
+        groupRow.AddChild(grpLbl);
+        groupRow.AddChild(_groupFilter);
+        AddChild(groupRow);
 
         _emoteSearchEdit = new LineEdit
         {
@@ -370,6 +389,20 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         return (slider, valLbl);
     }
 
+    private void PopulateGroupDropdown()
+    {
+        if (_emotes is null || _groupFilter is null) return;
+        _groupFilter.Clear();
+        _groupFilter.AddItem(L.F("anim.grp.all", _emotes.TotalCount), -1);
+        foreach (EmoteGroup grp in Enum.GetValues<EmoteGroup>())
+        {
+            int count = _emotes.GetCountByGroup(grp);
+            if (count > 0)
+                _groupFilter.AddItem($"{grp.ToLocalizedName()} ({count})", (int)grp);
+        }
+        _groupFilter.Select(0);
+    }
+
     private void RefreshEmoteList()
     {
         if (_emotes is null) return;
@@ -377,29 +410,76 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         foreach (Node child in _emoteListBox.GetChildren())
             child.QueueFree();
 
-        var results = _emotes.SearchEmotes(_emoteSearchEdit.Text, maxResults: 80);
-        foreach (var emote in results)
+        int selectedGroupId = _groupFilter is { ItemCount: > 0 } ? _groupFilter.GetSelectedId() : -1;
+        EmoteGroup? filter = selectedGroupId >= 0 ? (EmoteGroup)selectedGroupId : null;
+        string query = _emoteSearchEdit.Text?.Trim() ?? string.Empty;
+        var results = _emotes.SearchEmotes(query, maxResults: 300, groupFilter: filter);
+
+        if (filter.HasValue)
         {
-            var captured = emote;
-            var btn = new Button
+            foreach (var emote in results)
+                _emoteListBox.AddChild(CreateEmoteButton(emote));
+            return;
+        }
+
+        // Grouped view: display emotes cleanly under collapsible type headers!
+        bool searching = !string.IsNullOrEmpty(query);
+        foreach (EmoteGroup grp in Enum.GetValues<EmoteGroup>())
+        {
+            var groupItems = results.Where(e => e.Group == grp).ToList();
+            if (groupItems.Count == 0)
+                continue;
+
+            bool collapsed = !searching && _collapsedGroups.Contains(grp);
+            var capturedGrp = grp;
+            var hdrBtn = new Button
             {
                 Alignment = HorizontalAlignment.Left,
-                CustomMinimumSize = new Vector2(0, 32),
-                ExpandIcon = true,
-                ClipText = true,
-                TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
-                Text = captured.Name,
-                TooltipText = $"{captured.Name} ({captured.TimelineKey})"
+                CustomMinimumSize = new Vector2(0, 26),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
+                Text = $"{(collapsed ? "▸" : "▾")}  {grp.ToLocalizedName()}  ({groupItems.Count})"
             };
-            btn.AddThemeFontSizeOverride("font_size", 12);
+            hdrBtn.AddThemeFontSizeOverride("font_size", 11);
+            XivTheme.StylePillActionButton(hdrBtn, highlighted: !collapsed);
+            hdrBtn.Pressed += () =>
+            {
+                if (_collapsedGroups.Contains(capturedGrp))
+                    _collapsedGroups.Remove(capturedGrp);
+                else
+                    _collapsedGroups.Add(capturedGrp);
+                RefreshEmoteList();
+            };
+            _emoteListBox.AddChild(hdrBtn);
 
-            var iconTex = GetOrLoadIcon(captured.IconId);
-            if (iconTex is not null)
-                btn.Icon = iconTex;
-
-            btn.Pressed += () => PlayEmote(captured);
-            _emoteListBox.AddChild(btn);
+            if (!collapsed)
+            {
+                foreach (var emote in groupItems)
+                    _emoteListBox.AddChild(CreateEmoteButton(emote));
+            }
         }
+    }
+
+    private Button CreateEmoteButton(EmoteInfo emote)
+    {
+        var captured = emote;
+        var btn = new Button
+        {
+            Alignment = HorizontalAlignment.Left,
+            CustomMinimumSize = new Vector2(0, 32),
+            ExpandIcon = true,
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            Text = captured.Name,
+            TooltipText = $"{captured.Name} [{captured.Group.ToLocalizedName()}] ({captured.TimelineKey})"
+        };
+        btn.AddThemeFontSizeOverride("font_size", 12);
+
+        var iconTex = GetOrLoadIcon(captured.IconId);
+        if (iconTex is not null)
+            btn.Icon = iconTex;
+
+        btn.Pressed += () => PlayEmote(captured);
+        return btn;
     }
 
     private void PlayEmote(EmoteInfo emote)

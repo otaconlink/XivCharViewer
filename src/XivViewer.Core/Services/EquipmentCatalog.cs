@@ -25,6 +25,7 @@ public sealed class EquipmentCatalog
     private readonly List<FacewearItem> _facewear = new();
     private readonly Dictionary<ushort, FacewearItem> _facewearById = new();
     private readonly Dictionary<(EquipmentSlot Slot, uint ItemId), EquipmentItem> _itemsById = new();
+    private readonly List<EquipmentSet> _sets = new();
     private readonly Dictionary<ushort, ImcFile?> _imcCache = new();
     private bool _loaded;
 
@@ -42,8 +43,74 @@ public sealed class EquipmentCatalog
 
         LoadStains();
         LoadItems();
+        BuildEquipmentSets();
         LoadFacewear();
         _loaded = true;
+    }
+
+    public int GetSetCount()
+    {
+        EnsureLoaded();
+        return _sets.Count;
+    }
+
+    public int GetCompatibleSetCount(XivClan clan, XivGender gender)
+    {
+        EnsureLoaded();
+        int count = 0;
+        foreach (var set in _sets)
+            if (set.CanBeEquippedBy(clan, gender)) count++;
+        return count;
+    }
+
+    public List<EquipmentSet> SearchSets(
+        string? query,
+        int maxResults = 80,
+        XivClan? filterClan = null,
+        XivGender? filterGender = null,
+        bool onlyCompatible = true)
+    {
+        EnsureLoaded();
+        bool applyFilter = onlyCompatible && filterClan.HasValue && filterGender.HasValue;
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            if (!applyFilter)
+                return _sets.Take(maxResults).ToList();
+
+            var res = new List<EquipmentSet>(maxResults);
+            foreach (var s in _sets)
+            {
+                if (s.CanBeEquippedBy(filterClan!.Value, filterGender!.Value))
+                {
+                    res.Add(s);
+                    if (res.Count >= maxResults) break;
+                }
+            }
+            return res;
+        }
+
+        string q = query.Trim();
+        var startsWith = new List<EquipmentSet>();
+        var contains = new List<EquipmentSet>();
+        var pieceMatches = new List<EquipmentSet>();
+
+        foreach (var set in _sets)
+        {
+            if (applyFilter && !set.CanBeEquippedBy(filterClan!.Value, filterGender!.Value))
+                continue;
+
+            if (set.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+                startsWith.Add(set);
+            else if (set.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                contains.Add(set);
+            else if (set.Pieces.Values.Any(p => p.Name.Contains(q, StringComparison.OrdinalIgnoreCase)))
+                pieceMatches.Add(set);
+        }
+
+        startsWith.AddRange(contains);
+        startsWith.AddRange(pieceMatches);
+        return startsWith.Take(maxResults).ToList();
     }
 
     public int GetItemCount(EquipmentSlot slot)
@@ -349,6 +416,157 @@ public sealed class EquipmentCatalog
         foreach (var list in _itemsBySlot.Values)
             list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
     }
+
+    private static readonly string[] RoleSuffixes =
+    [
+        "of Fending", "of Maiming", "of Striking", "of Scouting",
+        "of Aiming", "of Casting", "of Healing", "of Slaying",
+        "of Gathering", "of Crafting"
+    ];
+
+    private void BuildEquipmentSets()
+    {
+        _sets.Clear();
+
+        // Group items by (ModelId, VariantId, RoleSuffix, AllowedTargets) so each role & visual armor set forms one clean outfit
+        var groups = new Dictionary<(ushort ModelId, ushort VariantId, string Role, EquipRestrictionFlags Targets), Dictionary<EquipmentSlot, EquipmentItem>>();
+
+        foreach (var (slot, items) in _itemsBySlot)
+        {
+            foreach (var item in items)
+            {
+                if (item.ModelId == 0) continue;
+                string role = ExtractRoleSuffix(item.Name);
+                var key = (item.ModelId, item.VariantId, role, item.AllowedTargets);
+
+                if (!groups.TryGetValue(key, out var slotMap))
+                {
+                    slotMap = new Dictionary<EquipmentSlot, EquipmentItem>();
+                    groups[key] = slotMap;
+                }
+
+                // Prefer items with more dye channels (e.g. Augmented / 2-channel dyeable versions) and cleaner names
+                if (!slotMap.TryGetValue(slot, out var existing) || IsBetterSetRepresentative(item, existing))
+                    slotMap[slot] = item;
+            }
+        }
+
+        var usedNames = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (key, slotMap) in groups)
+        {
+            // Complete/partial sets need at least 2 distinct equipment slots (e.g. Body + Legs + Feet or full 5-piece set)
+            if (slotMap.Count < 2)
+                continue;
+
+            string baseName = DeriveSetName(slotMap.Values, key.Role);
+            if (string.IsNullOrWhiteSpace(baseName))
+                continue;
+
+            // Disambiguate rare duplicate set names (e.g. different color variants sharing a prefix)
+            string finalName = baseName;
+            if (usedNames.TryGetValue(baseName, out int dupCount))
+            {
+                usedNames[baseName] = dupCount + 1;
+                finalName = $"{baseName} (v{key.VariantId})";
+            }
+            else
+            {
+                usedNames[baseName] = 1;
+            }
+
+            var rep = slotMap.TryGetValue(EquipmentSlot.Body, out var body)
+                ? body
+                : slotMap.Values.First();
+
+            _sets.Add(new EquipmentSet(
+                finalName,
+                rep.IconId,
+                key.ModelId,
+                key.VariantId,
+                rep.EquipLevel,
+                rep.AllowedTargets,
+                rep.RestrictionLabel,
+                slotMap));
+        }
+
+        _sets.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string ExtractRoleSuffix(string itemName)
+    {
+        foreach (string suffix in RoleSuffixes)
+        {
+            if (itemName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                return suffix;
+        }
+        return string.Empty;
+    }
+
+    private static bool IsBetterSetRepresentative(EquipmentItem candidate, EquipmentItem existing)
+    {
+        if (candidate.DyeCount != existing.DyeCount)
+            return candidate.DyeCount > existing.DyeCount;
+        // Prefer standard set piece over "Replica " when dye count is equal, otherwise prefer shorter clean name
+        bool candRep = candidate.Name.StartsWith("Replica ", StringComparison.OrdinalIgnoreCase);
+        bool exRep = existing.Name.StartsWith("Replica ", StringComparison.OrdinalIgnoreCase);
+        if (candRep != exRep)
+            return !candRep;
+        if (candidate.Name.Length != existing.Name.Length)
+            return candidate.Name.Length < existing.Name.Length;
+        return candidate.ItemId > existing.ItemId;
+    }
+
+    private static string DeriveSetName(IEnumerable<EquipmentItem> pieces, string roleSuffix)
+    {
+        var stripped = pieces
+            .Select(p => StripRoleSuffix(p.Name, roleSuffix))
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .ToList();
+
+        if (stripped.Count == 0)
+            return string.Empty;
+
+        // Longest common word prefix across the pieces of the set
+        var firstWords = stripped[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        int commonLen = firstWords.Length;
+
+        for (int i = 1; i < stripped.Count; i++)
+        {
+            var words = stripped[i].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            int max = Math.Min(commonLen, words.Length);
+            int match = 0;
+            while (match < max && firstWords[match].Equals(words[match], StringComparison.OrdinalIgnoreCase))
+                match++;
+            commonLen = match;
+        }
+
+        // Trim trailing connector words ("of", "the", "de", "-")
+        while (commonLen > 1 && IsTrailingConnector(firstWords[commonLen - 1]))
+            commonLen--;
+
+        string prefix = commonLen > 0
+            ? string.Join(' ', firstWords.Take(commonLen)).TrimEnd('-', ':')
+            : stripped[0];
+
+        if (!string.IsNullOrEmpty(roleSuffix))
+            return $"{prefix} {roleSuffix}";
+
+        return prefix;
+    }
+
+    private static string StripRoleSuffix(string name, string roleSuffix)
+    {
+        if (!string.IsNullOrEmpty(roleSuffix) && name.EndsWith(roleSuffix, StringComparison.OrdinalIgnoreCase))
+            return name[..^roleSuffix.Length].Trim();
+        return name.Trim();
+    }
+
+    private static bool IsTrailingConnector(string word) =>
+        word.Equals("of", StringComparison.OrdinalIgnoreCase) ||
+        word.Equals("the", StringComparison.OrdinalIgnoreCase) ||
+        word.Equals("a", StringComparison.OrdinalIgnoreCase) ||
+        word.Equals("-", StringComparison.Ordinal);
 
     private void LoadFacewear()
     {

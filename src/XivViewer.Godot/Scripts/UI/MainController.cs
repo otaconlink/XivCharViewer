@@ -478,12 +478,14 @@ public partial class MainController : Control
 			_glamourPanel.Initialize(_equipment, _catalog, _state, _gmp);
 			_poseEmotePanel.Initialize(_emotes, _catalog, _splineDecoder, _poseController);
 			_pluginsPanel.Initialize(_appSettings, _state, _catalog, _palettes, _equipment, applyVfsOnInit: false);
+			_pluginsPanel.BindPoseContext(_poseController, _lastSkeleton, _lastRaceCode);
 
 			RefreshPresetList();
 			RefreshCatalogAndPalettes();
 			SyncCharacterUiFromState();
 			_glamourPanel.RefreshFromState();
 			_poseEmotePanel.UpdateSkeleton(_lastSkeleton, _lastRaceCode);
+			_pluginsPanel.UpdateSkeletonContext(_lastSkeleton, _lastRaceCode);
 			_statusLabel.Text = L.T("tab.character.title");
 		}
 		else
@@ -2233,6 +2235,7 @@ public partial class MainController : Control
 			_glamourPanel.Initialize(_equipment, _catalog, _state, _gmp);
 			_poseEmotePanel.Initialize(_emotes, _catalog, _splineDecoder, _poseController);
 			_pluginsPanel.Initialize(_appSettings, _state, _catalog, _palettes, _equipment);
+			_pluginsPanel.BindPoseContext(_poseController, _lastSkeleton, _lastRaceCode);
 
 			RefreshPresetList();
 			RefreshCatalogAndPalettes();
@@ -2580,6 +2583,7 @@ public partial class MainController : Control
 				ApplyLiveBodyProportions();
 			}
 			_poseEmotePanel.UpdateSkeleton(skeleton, raceCode);
+			_pluginsPanel.UpdateSkeletonContext(skeleton, raceCode);
 
 			_camera.SetCharacterBounds(stats.TotalHeight, stats.FaceCenterY, autoReframe: reframeCamera);
 			_statusLabel.Text = L.F("status.char_stats", parts.Count, stats.Meshes, skeleton?.Bones.Count ?? 0, stats.TotalHeight, stats.Triangles);

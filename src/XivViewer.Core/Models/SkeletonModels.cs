@@ -41,12 +41,38 @@ public sealed class XivSkeleton
     }
 }
 
+public enum EmoteGroup
+{
+    Social = 0,
+    Reactions = 1,
+    Dances = 2,
+    Poses = 3,
+    Combat = 4,
+    Special = 5
+}
+
+public static class EmoteGroupExtensions
+{
+    public static string ToLocalizedName(this EmoteGroup group) => group switch
+    {
+        EmoteGroup.Social => Services.L.T("anim.grp.social"),
+        EmoteGroup.Reactions => Services.L.T("anim.grp.reactions"),
+        EmoteGroup.Dances => Services.L.T("anim.grp.dances"),
+        EmoteGroup.Poses => Services.L.T("anim.grp.poses"),
+        EmoteGroup.Combat => Services.L.T("anim.grp.combat"),
+        EmoteGroup.Special => Services.L.T("anim.grp.special"),
+        _ => group.ToString()
+    };
+}
+
 public sealed record EmoteInfo(
     uint EmoteId,
     string Name,
     uint IconId,
     string TimelineKey,
-    string PapPath);
+    string PapPath,
+    EmoteGroup Group = EmoteGroup.Special,
+    uint RawCategoryId = 1);
 
 public sealed class BoneAnimationTrack
 {

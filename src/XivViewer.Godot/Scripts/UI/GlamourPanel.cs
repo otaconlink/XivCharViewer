@@ -30,6 +30,13 @@ public sealed partial class GlamourPanel : VBoxContainer
     private Button _facewearClearBtn = null!;
     private bool _pickerIsFacewear;
 
+    // Inline Complete Armor Set Picker Drawer (equips all matching slots at once)
+    private Button _openSetsBtn = null!;
+    private PanelContainer _setPickerPanel = null!;
+    private LineEdit _setSearchEdit = null!;
+    private CheckBox _setOnlyCompatCheck = null!;
+    private VBoxContainer _setResultsBox = null!;
+
     // Inline Item Search Drawer
     private PanelContainer _itemPickerPanel = null!;
     private Label _itemPickerTitle = null!;
@@ -86,6 +93,12 @@ public sealed partial class GlamourPanel : VBoxContainer
 
     public bool CloseOpenDrawers()
     {
+        if (_setPickerPanel.Visible)
+        {
+            _setPickerPanel.Visible = false;
+            RefocusLastOpener();
+            return true;
+        }
         if (_itemPickerPanel.Visible)
         {
             _itemPickerPanel.Visible = false;
@@ -154,6 +167,8 @@ public sealed partial class GlamourPanel : VBoxContainer
         RefreshAllSlotCards();
         if (_itemPickerPanel.Visible)
             RefreshItemSearchResults();
+        if (_setPickerPanel.Visible)
+            RefreshSetSearchResults();
 
         return removed;
     }
@@ -162,9 +177,12 @@ public sealed partial class GlamourPanel : VBoxContainer
     {
         if (_equipment is null) return;
         int compatItems = Enum.GetValues<EquipmentSlot>().Sum(s => _equipment.GetCompatibleItemCount(s, _state.Clan, _state.Gender));
+        int compatSets = _equipment.GetCompatibleSetCount(_state.Clan, _state.Gender);
         int totalDyes = Math.Max(0, _equipment.GetAllDyes().Count - 1);
         int fwCount = _equipment.GetFacewearCount();
         _summaryLabel.Text = L.F("glam.summary", compatItems, fwCount, totalDyes);
+        if (_openSetsBtn is not null)
+            _openSetsBtn.Text = L.F("glam.sets.btn", compatSets);
     }
 
     private void BuildUI()
@@ -177,6 +195,64 @@ public sealed partial class GlamourPanel : VBoxContainer
         _summaryLabel.AddThemeFontSizeOverride("font_size", 11);
         AddChild(_summaryLabel);
 
+        _openSetsBtn = new Button { Text = L.F("glam.sets.btn", 0) };
+        _openSetsBtn.AddThemeFontSizeOverride("font_size", 12);
+        XivTheme.StylePillActionButton(_openSetsBtn, highlighted: true);
+        _openSetsBtn.Pressed += ToggleSetPicker;
+        AddChild(_openSetsBtn);
+
+        // === COMPLETE ARMOR SET PICKER DRAWER (expands right under Sets button) ===
+        _setPickerPanel = CreateDrawerPanel();
+        _setPickerPanel.Visible = false;
+        AddChild(_setPickerPanel);
+
+        var setVBox = new VBoxContainer();
+        setVBox.AddThemeConstantOverride("separation", 6);
+        _setPickerPanel.AddChild(setVBox);
+
+        var setHeader = new HBoxContainer();
+        var setTitle = new Label
+        {
+            Text = L.T("glam.sets.title"),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            Modulate = new Color(0.95f, 0.84f, 0.52f)
+        };
+        setTitle.AddThemeFontSizeOverride("font_size", 13);
+        var closeSetBtn = new Button { Text = "✕", CustomMinimumSize = new Vector2(28, 0) };
+        closeSetBtn.Pressed += () => _setPickerPanel.Visible = false;
+        setHeader.AddChild(setTitle);
+        setHeader.AddChild(closeSetBtn);
+        setVBox.AddChild(setHeader);
+
+        _setSearchEdit = new LineEdit
+        {
+            PlaceholderText = L.T("glam.sets.search.ph"),
+            ClearButtonEnabled = true
+        };
+        _setSearchEdit.TextChanged += _ => RefreshSetSearchResults();
+        setVBox.AddChild(_setSearchEdit);
+
+        _setOnlyCompatCheck = new CheckBox
+        {
+            Text = L.T("glam.only_compat"),
+            ButtonPressed = true
+        };
+        _setOnlyCompatCheck.AddThemeFontSizeOverride("font_size", 11);
+        _setOnlyCompatCheck.Toggled += _ => RefreshSetSearchResults();
+        setVBox.AddChild(_setOnlyCompatCheck);
+
+        var setScroll = new ScrollContainer
+        {
+            CustomMinimumSize = new Vector2(0, 260),
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            FollowFocus = true
+        };
+        setVBox.AddChild(setScroll);
+
+        _setResultsBox = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _setResultsBox.AddThemeConstantOverride("separation", 4);
+        setScroll.AddChild(_setResultsBox);
+
         var resetAllBtn = new Button { Text = L.T("glam.reset_all") };
         resetAllBtn.Pressed += () =>
         {
@@ -188,6 +264,7 @@ public sealed partial class GlamourPanel : VBoxContainer
             }
             _state.VisorOpen = false;
             _state.Facewear = null;
+            _setPickerPanel.Visible = false;
             _itemPickerPanel.Visible = false;
             _dyePickerPanel.Visible = false;
             RefreshAllSlotCards();
@@ -528,6 +605,7 @@ public sealed partial class GlamourPanel : VBoxContainer
     {
         _lastOpenerControl = GetViewport()?.GuiGetFocusOwner();
         _pickerIsFacewear = true;
+        _setPickerPanel.Visible = false;
         _dyePickerPanel.Visible = false;
         _itemPickerPanel.Visible = true;
         _itemPickerTitle.Text = L.T("glam.facewear.pick_title");
@@ -557,6 +635,7 @@ public sealed partial class GlamourPanel : VBoxContainer
         _lastOpenerControl = GetViewport()?.GuiGetFocusOwner();
         _pickerIsFacewear = false;
         _activePickerSlot = slot;
+        _setPickerPanel.Visible = false;
         _dyePickerPanel.Visible = false;
         _itemPickerPanel.Visible = true;
         _onlyCompatibleCheck.Visible = true;
@@ -679,11 +758,103 @@ public sealed partial class GlamourPanel : VBoxContainer
         }
     }
 
+    private void ToggleSetPicker()
+    {
+        if (_setPickerPanel.Visible)
+        {
+            _setPickerPanel.Visible = false;
+            return;
+        }
+        _lastOpenerControl = GetViewport()?.GuiGetFocusOwner();
+        _itemPickerPanel.Visible = false;
+        _dyePickerPanel.Visible = false;
+        _setPickerPanel.Visible = true;
+        RefreshSetSearchResults();
+        FocusFirstChildButton(_setResultsBox, _setSearchEdit);
+    }
+
+    private void RefreshSetSearchResults()
+    {
+        if (_equipment is null) return;
+
+        foreach (Node child in _setResultsBox.GetChildren())
+            child.QueueFree();
+
+        var results = _equipment.SearchSets(
+            _setSearchEdit.Text,
+            maxResults: 60,
+            filterClan: _state.Clan,
+            filterGender: _state.Gender,
+            onlyCompatible: _setOnlyCompatCheck.ButtonPressed);
+
+        if (results.Count == 0)
+        {
+            _setResultsBox.AddChild(new Label
+            {
+                Text = L.T("glam.sets.not_found"),
+                Modulate = new Color(0.7f, 0.72f, 0.78f)
+            });
+            return;
+        }
+
+        foreach (var set in results)
+        {
+            var captured = set;
+            bool compatible = captured.CanBeEquippedBy(_state.Clan, _state.Gender);
+            string piecesTag = L.F("glam.sets.pieces", captured.PieceCount);
+            string restrTag = !string.IsNullOrEmpty(captured.RestrictionLabel) ? $" [{captured.RestrictionLabel}]" : "";
+            string prefix = compatible ? "" : "🔒 ";
+
+            var pieceSummary = string.Join("\n", captured.Pieces
+                .OrderBy(kv => (int)kv.Key)
+                .Select(kv => $"• {kv.Key.ToLocalizedName()}: {kv.Value.Name}"));
+
+            var btn = new Button
+            {
+                Alignment = HorizontalAlignment.Left,
+                CustomMinimumSize = new Vector2(0, 38),
+                ClipText = true,
+                TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+                ExpandIcon = true,
+                Disabled = !compatible,
+                Text = $"{prefix}{captured.Name} ({piecesTag}){restrTag}",
+                TooltipText = $"{captured.Name} (Lv.{captured.EquipLevel} • e{captured.ModelId:D4} v{captured.VariantId})\n{pieceSummary}"
+            };
+            btn.AddThemeFontSizeOverride("font_size", 12);
+            if (!compatible)
+                btn.Modulate = new Color(0.75f, 0.65f, 0.65f, 0.8f);
+
+            var iconTex = GetOrLoadIcon(captured.IconId);
+            if (iconTex is not null)
+                btn.Icon = iconTex;
+
+            btn.Pressed += () => EquipArmorSet(captured);
+            _setResultsBox.AddChild(btn);
+        }
+    }
+
+    private void EquipArmorSet(EquipmentSet set)
+    {
+        foreach (EquipmentSlot slot in Enum.GetValues<EquipmentSlot>())
+        {
+            var eq = _state.Equipment[slot];
+            eq.Dye1Id = 0;
+            eq.Dye2Id = 0;
+            eq.Item = set.Pieces.TryGetValue(slot, out var piece) ? piece : null;
+        }
+        _state.VisorOpen = false;
+        _setPickerPanel.Visible = false;
+        RefreshAllSlotCards();
+        GlamourChanged?.Invoke();
+        RefocusLastOpener();
+    }
+
     private void OpenDyePicker(EquipmentSlot slot, int channel)
     {
         _lastOpenerControl = GetViewport()?.GuiGetFocusOwner();
         _activeDyeSlot = slot;
         _activeDyeChannel = channel;
+        _setPickerPanel.Visible = false;
         _itemPickerPanel.Visible = false;
         _dyePickerPanel.Visible = true;
         _dyePickerTitle.Text = L.F("glam.dye_title", slot.ToLocalizedName(), channel);

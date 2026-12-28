@@ -308,14 +308,14 @@ public sealed class EqpService
     {
         var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        if (!DoesLegsHideFeet(state))
+        if (!DoesLegsHideFeet(state) && !DoesLegsHideFeetCuff(state))
         {
             var feet = GetSlotEntry(state, EquipmentSlot.Feet);
             byte feetByte = (byte)(((ulong)feet >> 32) & 0xFF);
             if ((feetByte & 0x01) != 0)
             {
                 // 0x03 (Emperor's New Boots / sandals) & 0x0B (shoes) hide nothing;
-                // 0x0D (mid-calf boots) hides atr_sne; 0x0F (knee/thigh-high boots) hides atr_sne + atr_hiz.
+                // 0x0D (mid-calf boots) hides atr_sne (shin); 0x0F (knee/thigh-high boots) hides atr_sne + atr_hiz (knee).
                 if ((feetByte & 0x04) != 0)
                     hidden.Add("atr_sne");
                 if ((feetByte & 0x06) == 0x06)
@@ -338,23 +338,27 @@ public sealed class EqpService
 
     /// <summary>
     /// Computes hidden submesh attributes for the Body (Top) slot from Hands/Head EQP and racial tail visibility.
+    /// Note FFXIV Body attribute geometry:
+    /// - atr_hij = forearm / lower sleeve (elbow-to-wrist) -> hidden by mid-forearm (0x0D) and long (0x0F) gauntlets
+    /// - atr_ude = upper arm / elbow (shoulder-to-elbow)   -> hidden ONLY by full-arm (0x0F) gauntlets
     /// </summary>
     public HashSet<string> GetHiddenAttributesForBody(CharacterState state, bool tailVisible)
     {
         var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        if (!DoesBodyHideHands(state))
+        if (!DoesBodyHideHands(state) && !DoesBodyHideHandsCuff(state))
         {
             var hands = GetSlotEntry(state, EquipmentSlot.Hands);
             byte handsByte = (byte)(((ulong)hands >> 24) & 0xFF);
             if ((handsByte & 0x01) != 0)
             {
-                // 0x03/0x73/0x13 (Emperor's New Gloves / wrist gloves) hide nothing;
-                // 0x0D (mid-forearm gloves) hides atr_ude; 0x0F (elbow-length gauntlets) hides atr_ude + atr_hij.
+                // 0x03/0x73/0x13/0x0B (short/wrist gloves) hide nothing;
+                // 0x0D (mid-forearm gauntlets) hides atr_hij (forearm) while keeping atr_ude (upper arm);
+                // 0x0F (full elbow-to-bicep gauntlets) hides both atr_hij and atr_ude.
                 if ((handsByte & 0x04) != 0)
-                    hidden.Add("atr_ude");
-                if ((handsByte & 0x06) == 0x06)
                     hidden.Add("atr_hij");
+                if ((handsByte & 0x06) == 0x06)
+                    hidden.Add("atr_ude");
             }
         }
 
@@ -366,11 +370,55 @@ public sealed class EqpService
         return hidden;
     }
 
+    private bool DoesBodyHideHandsCuff(CharacterState state)
+    {
+        var body = GetSlotEntry(state, EquipmentSlot.Body);
+        if (!body.HasFlag(EqpFlags.BodyEnabled))
+            return false;
+
+        var hands = GetSlotEntry(state, EquipmentSlot.Hands);
+        byte handsByte = (byte)(((ulong)hands >> 24) & 0xFF);
+        if ((handsByte & 0x01) == 0)
+            return false;
+
+        bool isLongGloves = (handsByte & 0x06) == 0x06;
+        bool isMedGloves = !isLongGloves && (handsByte & 0x04) != 0;
+
+        if (isLongGloves)
+            return body.HasFlag(EqpFlags.BodyHideGlovesL);
+        if (isMedGloves)
+            return body.HasFlag(EqpFlags.BodyHideGlovesM) || body.HasFlag(EqpFlags.BodyHideGloveCuffs);
+        return body.HasFlag(EqpFlags.BodyHideGlovesS) || body.HasFlag(EqpFlags.BodyHideGloveCuffs);
+    }
+
+    private bool DoesLegsHideFeetCuff(CharacterState state)
+    {
+        if (DoesBodyHideLegs(state))
+            return false;
+
+        var legs = GetSlotEntry(state, EquipmentSlot.Legs);
+        if (!legs.HasFlag(EqpFlags.LegsEnabled))
+            return false;
+
+        var feet = GetSlotEntry(state, EquipmentSlot.Feet);
+        byte feetByte = (byte)(((ulong)feet >> 32) & 0xFF);
+        if ((feetByte & 0x01) == 0)
+            return false;
+
+        bool isLongBoots = (feetByte & 0x06) == 0x06;
+        bool isMedBoots = !isLongBoots && (feetByte & 0x04) != 0;
+
+        if (isLongBoots)
+            return false;
+        if (isMedBoots)
+            return legs.HasFlag(EqpFlags.LegsHideBootsM);
+        return legs.HasFlag(EqpFlags.LegsHideBootsS) || legs.HasFlag(EqpFlags.LegsHideBootsM);
+    }
+
     public HashSet<string> GetHiddenAttributesForHands(CharacterState state)
     {
         var hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var body = GetSlotEntry(state, EquipmentSlot.Body);
-        if (body.HasFlag(EqpFlags.BodyEnabled) && body.HasFlag(EqpFlags.BodyHideGloveCuffs))
+        if (DoesBodyHideHandsCuff(state))
             hidden.Add("atr_arm");
         return hidden;
     }
@@ -381,13 +429,10 @@ public sealed class EqpService
         if (!DoesBodyHideLegs(state))
         {
             var legs = GetSlotEntry(state, EquipmentSlot.Legs);
-            if (legs.HasFlag(EqpFlags.LegsEnabled))
-            {
-                if (legs.HasFlag(EqpFlags.LegsHideKneePads))
-                    hidden.Add("atr_lpd");
-                if (legs.HasFlag(EqpFlags.LegsHideBootsS) || legs.HasFlag(EqpFlags.LegsHideBootsM))
-                    hidden.Add("atr_leg");
-            }
+            if (legs.HasFlag(EqpFlags.LegsEnabled) && legs.HasFlag(EqpFlags.LegsHideKneePads))
+                hidden.Add("atr_lpd");
+            if (DoesLegsHideFeetCuff(state))
+                hidden.Add("atr_leg");
         }
         return hidden;
     }
@@ -408,14 +453,14 @@ public sealed class EqpService
         switch (slot)
         {
             case EquipmentSlot.Body:
-                if (!DoesBodyHideHands(state))
+                if (!DoesBodyHideHands(state) && !DoesBodyHideHandsCuff(state))
                 {
                     var hands = GetSlotEntry(state, EquipmentSlot.Hands);
                     byte handsByte = (byte)(((ulong)hands >> 24) & 0xFF);
                     if ((handsByte & 0x01) != 0)
                     {
-                        if ((handsByte & 0x04) != 0) shapes.Add("shp_ude");
-                        if ((handsByte & 0x06) == 0x06) shapes.Add("shp_hij");
+                        if ((handsByte & 0x04) != 0) shapes.Add("shp_hij");
+                        if ((handsByte & 0x06) == 0x06) shapes.Add("shp_ude");
                     }
                 }
                 var head = GetEffectiveHeadEntry(state);
@@ -424,7 +469,7 @@ public sealed class EqpService
                 break;
 
             case EquipmentSlot.Legs:
-                if (!DoesLegsHideFeet(state))
+                if (!DoesLegsHideFeet(state) && !DoesLegsHideFeetCuff(state))
                 {
                     var feet = GetSlotEntry(state, EquipmentSlot.Feet);
                     byte feetByte = (byte)(((ulong)feet >> 32) & 0xFF);
@@ -437,19 +482,13 @@ public sealed class EqpService
                 break;
 
             case EquipmentSlot.Hands:
-                var bodyForHands = GetSlotEntry(state, EquipmentSlot.Body);
-                if (bodyForHands.HasFlag(EqpFlags.BodyEnabled) && bodyForHands.HasFlag(EqpFlags.BodyHideGloveCuffs))
+                if (DoesBodyHideHandsCuff(state))
                     shapes.Add("shp_arm");
                 break;
 
             case EquipmentSlot.Feet:
-                if (!DoesBodyHideLegs(state))
-                {
-                    var legsForFeet = GetSlotEntry(state, EquipmentSlot.Legs);
-                    if (legsForFeet.HasFlag(EqpFlags.LegsEnabled) &&
-                        (legsForFeet.HasFlag(EqpFlags.LegsHideBootsS) || legsForFeet.HasFlag(EqpFlags.LegsHideBootsM)))
-                        shapes.Add("shp_leg");
-                }
+                if (DoesLegsHideFeetCuff(state))
+                    shapes.Add("shp_leg");
                 break;
         }
         return shapes;

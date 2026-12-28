@@ -86,7 +86,8 @@ public sealed class EmoteCatalog
             if (!seenNames.Add(name))
                 continue;
 
-            _emotes.Add(new EmoteInfo(row.RowId, name, row.Icon, resolvedKey, resolvedPap));
+            var group = ClassifyEmoteGroup(name, resolvedKey, row.EmoteCategory.RowId);
+            _emotes.Add(new EmoteInfo(row.RowId, name, row.Icon, resolvedKey, resolvedPap, group, row.EmoteCategory.RowId));
         }
 
         _emotes.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
@@ -100,17 +101,43 @@ public sealed class EmoteCatalog
         return _expressions;
     }
 
-    public List<EmoteInfo> SearchEmotes(string? query, int maxResults = 120)
+    public int GetCountByGroup(EmoteGroup group)
+    {
+        EnsureLoaded();
+        int count = 0;
+        foreach (var e in _emotes)
+            if (e.Group == group) count++;
+        return count;
+    }
+
+    public List<EmoteInfo> SearchEmotes(string? query, int maxResults = 300, EmoteGroup? groupFilter = null)
     {
         EnsureLoaded();
         if (string.IsNullOrWhiteSpace(query))
-            return _emotes.Take(maxResults).ToList();
+        {
+            if (groupFilter is null)
+                return _emotes.Take(maxResults).ToList();
+
+            var res = new List<EmoteInfo>();
+            foreach (var e in _emotes)
+            {
+                if (e.Group == groupFilter.Value)
+                {
+                    res.Add(e);
+                    if (res.Count >= maxResults) break;
+                }
+            }
+            return res;
+        }
 
         var q = query.Trim();
         var starts = new List<EmoteInfo>();
         var contains = new List<EmoteInfo>();
         foreach (var e in _emotes)
         {
+            if (groupFilter.HasValue && e.Group != groupFilter.Value)
+                continue;
+
             if (e.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
                 starts.Add(e);
             else if (e.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
@@ -118,6 +145,77 @@ public sealed class EmoteCatalog
         }
         starts.AddRange(contains);
         return starts.Take(maxResults).ToList();
+    }
+
+    private static EmoteGroup ClassifyEmoteGroup(string name, string timelineKey, uint categoryId)
+    {
+        string n = name.ToLowerInvariant();
+        string k = timelineKey.ToLowerInvariant();
+
+        // 1. Dances
+        if (n.Contains("dance") || k.Contains("dance") ||
+            n.Contains("step") || n.Contains("manderville") || n.Contains("bee's knees") ||
+            n.Contains("lali-hop") || n.Contains("songbird") || n.Contains("get fantasy") ||
+            n.Contains("moogle") || n.Contains("popoto") || n.Contains("twirl"))
+            return EmoteGroup.Dances;
+
+        // 2. Combat, Weapons & Victory
+        if (n.Contains("battle") || n.Contains("victory") || n.Contains("stance") ||
+            k.Contains("bstance") || k.Contains("vpose") || k.Contains("battle") ||
+            n.Contains("box") || n.Contains("punch") || n.Contains("kick") ||
+            n.Contains("ranger") || n.Contains("power up") || n.Contains("zantetsuken") ||
+            n.Contains("ultima") || n.Contains("megaflare") || n.Contains("diamond dust") ||
+            n.Contains("shinryu") || n.Contains("omega") || n.Contains("slash") ||
+            n.Contains("charge") || n.Contains("provoke") || n.Contains("draw"))
+            return EmoteGroup.Combat;
+
+        // 3. Poses, Sitting, Resting & Exercise
+        if (n.Contains("sit") || n.Contains("doze") || n.Contains("sleep") ||
+            n.Contains("pose") || n.Contains("lean") || n.Contains("squat") ||
+            n.Contains("push-up") || n.Contains("play dead") || n.Contains("kneel") ||
+            n.Contains("pray") || n.Contains("meditate") || n.Contains("stretch") ||
+            n.Contains("at ease") || n.Contains("attention") || n.Contains("guard") ||
+            n.Contains("relax") || n.Contains("breath control") || n.Contains("elucidate") ||
+            k.Contains("sit") || k.Contains("doze") || k.Contains("sleep") || k.Contains("pose"))
+            return EmoteGroup.Poses;
+
+        // 4. Social & Greetings
+        if (n.Contains("bow") || n.Contains("wave") || n.Contains("welcome") ||
+            n.Contains("goodbye") || n.Contains("hug") || n.Contains("embrace") ||
+            n.Contains("dote") || n.Contains("pet") || n.Contains("poke") ||
+            n.Contains("slap") || n.Contains("cheer") || n.Contains("clap") ||
+            n.Contains("applaud") || n.Contains("congratulate") || n.Contains("comfort") ||
+            n.Contains("encourage") || n.Contains("rally") || n.Contains("thank") ||
+            n.Contains("apologize") || n.Contains("grovel") || n.Contains("beckon") ||
+            n.Contains("point") || n.Contains("yes") || n.Contains("no") ||
+            n.Contains("nod") || n.Contains("shrug") || n.Contains("hand over") ||
+            n.Contains("fist") || n.Contains("high five") || n.Contains("toast") ||
+            n.Contains("kiss") || n.Contains("heart") || n.Contains("salute") ||
+            n.Contains("greet") || n.Contains("lali-ho") || n.Contains("huzzah") ||
+            n.Contains("wasshoi") || n.Contains("respect") || n.Contains("converse") ||
+            n.Contains("whisper") || n.Contains("beckon"))
+            return EmoteGroup.Social;
+
+        // 5. Reactions & Emotions
+        if (n.Contains("laugh") || n.Contains("chuckle") || n.Contains("cry") ||
+            n.Contains("weep") || n.Contains("angry") || n.Contains("furious") ||
+            n.Contains("fume") || n.Contains("sulk") || n.Contains("pout") ||
+            n.Contains("blush") || n.Contains("panic") || n.Contains("fluster") ||
+            n.Contains("shock") || n.Contains("surpris") || n.Contains("stagger") ||
+            n.Contains("faint") || n.Contains("psych") || n.Contains("joy") ||
+            n.Contains("happy") || n.Contains("disappoint") || n.Contains("doubt") ||
+            n.Contains("think") || n.Contains("ponder") || n.Contains("huh") ||
+            n.Contains("me") || n.Contains("lookout") || n.Contains("examine") ||
+            n.Contains("shiver") || n.Contains("sweat") || n.Contains("facepalm") ||
+            n.Contains("vexed") || n.Contains("upset") || n.Contains("deny") ||
+            n.Contains("aback") || n.Contains("amazed") || n.Contains("eureka") ||
+            n.Contains("deride") || n.Contains("sneer") || n.Contains("mock") ||
+            n.Contains("scoff") || n.Contains("tremble") || n.Contains("cry") ||
+            n.Contains("soothe") || n.Contains("taunt") || n.Contains("mime"))
+            return EmoteGroup.Reactions;
+
+        // 6. Special / Activities (Category 2 Special emotes: eating, drinking, reading, props, seasonal, etc.)
+        return categoryId == 2 ? EmoteGroup.Special : EmoteGroup.Social;
     }
 
     public int TotalCount

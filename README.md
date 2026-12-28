@@ -42,14 +42,14 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
 - Supports importing any `.dat` file in one click **and exporting your current character back into an official 212-byte `FFXIV_CHARA_XX.dat` preset** compatible with the FFXIV Character Creator.
 
 ### Glamour, Equipment, Facewear & Dyes
-- Searchable catalog of thousands of equippable items (**Head, Body, Hands, Legs, Feet**) + **Dawntrail 7.0+ Facewear / Glasses (`Glasses` sheet, 730+ items)** worn independently alongside hats/helmets, with automatic race/gender restriction filtering (`EquipRaceCategory`).
+- Searchable catalog of thousands of equippable items (**Head, Body, Hands, Legs, Feet**), **2,100+ Complete Armor Sets** (equip all matching slots in 1 click, separated by role), and **Dawntrail 7.0+ Facewear / Glasses (`Glasses` sheet, 730+ items)** worn independently alongside hats/helmets, with automatic race/gender restriction filtering (`EquipRaceCategory`).
 - **125 official dyes (`Stain`)** with full **2-channel dye support** (`Dye 1` and `Dye 2`).
-- Supports legacy (`characterlegacy.shpk`), Dawntrail (`character.shpk` 64-byte ColorSet with native `Roughness` and `Metalness`), and sheer fabric (`characterstockings.shpk`) shaders.
+- Supports legacy (`characterlegacy.shpk`), Dawntrail (`character.shpk` 64-byte ColorSet with native `Roughness` and `Metalness`), and sheer fabric (`characterstockings.shpk`) shaders, honoring `.mtrl` `HideBackfaces` culling (`cull_back` vs `cull_disabled`) so double-shell capes and coats render cleanly without Z-fighting.
 - **Automatic anti-clipping, racial variants & `/visor`:** full 64-bit `equipmentparameter.eqp` support (pants/boots, sleeves/gloves, closed full-face helmet face/facewear hiding via `HeadShowHead`, hair crown `atr_kam` + `shp_hib` under hats, Miqo'te/Elezen/Au Ra/Viera ears & horns, racial tail holes `atr_tls`/`atr_tlh`), `.imc` variant masks, and animated/glow headgear **`/visor`** toggle via `gimmickparameter.gmp` & `extra_met.est`.
 
 ### Emotes, Facial Expressions & Pose Editor
 - Pure C# **Havok Tagfile v3 & v5** reader (`.sklb` and `.pap`) merging the body skeleton (`b0001`) with racial facial skeletons (`fXXXX`, ~184 bones) and supporting custom community skeletons.
-- Full `hkaSplineCompressedAnimation` decoder (`POLAR32`, `THREECOMP40`, `THREECOMP48`, uncompressed) supporting **250+ official emotes** with automatic racial height retargeting and authentic racial idle tail curves (`resident/idle.pap`).
+- Full `hkaSplineCompressedAnimation` decoder (`POLAR32`, `THREECOMP40`, `THREECOMP48`, uncompressed) supporting **250+ official emotes grouped into 6 collapsible categories** (*Social & Greetings*, *Reactions & Emotions*, *Dances*, *Poses & Sitting*, *Combat & Victory*, *Activities & Special*) with category filtering, automatic racial height retargeting, and authentic racial idle tail curves (`resident/idle.pap`).
 - **Additive facial animation:** automatically plays emote-linked facial expressions (via TMB `cfxf_*`), includes **29 selectable facial expressions** (`/smile`, `/wink`, `/angry`, `/sad`, etc.), and automatic eye blinking (`cfxb_blink1`).
 - **Manual bone pose editor:** adjust X/Y/Z bone rotations over the base pose or paused emotes, with JSON save/load support.
 
@@ -71,11 +71,13 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
   10. Chroma Key (White)
 - ***Aether & Gold* UI theme, 3 Languages & Multi-Input:** clean dark slate & champagne-gold styling with maximized/borderless-fullscreen support, orbital camera presets (**Body** / **Face**), live **English / Português (Brasil) / 日本語** UI switcher, **multi-touch** gestures, and full **Xbox Series controller** navigation with automatic Desktop ⇄ Gamepad HUD switching and vector button prompts.
 
-### Plugins Tab (Optional Glamourer & Penumbra Integrations)
+### Plugins Tab (Optional Glamourer, Penumbra, Brio & Customize+ Integrations)
 - **Glamourer Integration (opt-in collapsible card):** auto-detects saved Glamourer `.json` designs on your PC, lets you browse/load/save designs, and **import/export Glamourer Base64 sharing strings** (including Customize, Equipment, 2-channel Dyes, Facewear, and `/visor`).
 - **Penumbra Mods Integration (opt-in collapsible card, Read-Only VFS):** reads your local Penumbra `ModDirectory` and imports **`.pmp`** packages into `%AppData%\XivCharViewer\Mods` (with visible install path, quick folder button, and Recycle Bin uninstall) without modifying FFXIV or Penumbra files.
   - Supports Penumbra **FileVersion 3 & 4** (`meta.json`, `default_mod.json`, `group_*.json`), `PageNames`, and all 4 option group types (**`Single`**, **`Multi`**, **`Imc`** toggles, and **`Combining`**).
   - Supports priority stacking (higher-priority mods override lower ones only on conflicting files, with `⚡` conflict indicators), meta manipulations (**`Atr`**, **`Shp`**, **`Eqdp`**, **`Eqp`**, **`Imc`**, **`Est`**, **`Gmp`**), GPU hardware **BC7/BC5** texture decoding (including TexTools contiguous mipmaps), `.mtrl` Sampler CRC32 texture binding, Havok v5 custom skeleton support, and **Changed Items / Hairstyles** with 1-click **Equip / Apply**.
+- **Brio Poses Integration (opt-in collapsible card):** auto-detects local Brio / Anamnesis pose libraries, imports **`.pose` (v1–v3)** and legacy **CMTool (`.cmp`)** files in Model Space with **Full / Body Only / Expression Only** scopes and **Rotation / Position / Scale** filters, and exports your current pose as a **Brio v3 `.pose`** file loadable directly inside GPose.
+- **Customize+ Integration & Live Bone Editor (opt-in collapsible card):** auto-detects local Customize+ **Profiles** (merging enabled templates) and **Templates (`.json` v4–v7)**, supports **Base64 GZip v7** clipboard import/export, and includes a real-time **Body & Bone Editor** (`Scale XYZ`, `Position XYZ`, `Rotation XYZ`, propagation toggles, `Mirror L⇄R`, and `.json` template saving).
 
 ### Photo Studio (Screenshot & Interactive Crop)
 - Clean **HUD-free** 3D capture at **1×** or **2× supersampled** resolution via the Photo button or `F12`.
@@ -98,7 +100,7 @@ XivCharViewer relies on the following open-source foundations (which retain thei
 | **.NET 10 SDK / C#** | Runtime, engine-agnostic core library, and validation tests | MIT | https://github.com/dotnet/runtime |
 
 ### FFXIV Open-Source Community Credits
-Building clean-room read-only C# decoders was made possible thanks to public format research from the FFXIV open-source ecosystem — including **Penumbra**, **Glamourer**, **Anamnesis**, **Ktisis**, **TexTools / xivModdingFramework**, and **FFXIVClientStructs** — whose open documentation of `.mdl`, `.mtrl`, `.tex`, `human.cmp`, `human.pbd`, `equipmentparameter.eqp`, `.pap`/Havok, and `FFXIV_CHARA_*.dat` formats served as invaluable technical references.
+Building clean-room read-only C# decoders was made possible thanks to public format research from the FFXIV open-source ecosystem — including **Penumbra**, **Glamourer**, **Brio**, **Customize+**, **Anamnesis**, **Ktisis**, **TexTools / xivModdingFramework**, and **FFXIVClientStructs** — whose open documentation of `.mdl`, `.mtrl`, `.tex`, `human.cmp`, `human.pbd`, `equipmentparameter.eqp`, `.pap`/Havok, `.pose`, and `FFXIV_CHARA_*.dat` formats served as invaluable technical references.
 
 ---
 
@@ -120,7 +122,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Aether & Gold theme, drawers, pickers & crop modal
 │       └── Shaders/                 # PBR shaders (skin, 1/2-sided hair, brows, eyes, gear, skybox)
 └── tests/
-    └── XivViewer.Core.Tests/        # 91-check validation suite against local game data
+    └── XivViewer.Core.Tests/        # 109-check validation suite against local game data
 ```
 
 ---
@@ -153,7 +155,7 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. (Optional) Build a standalone Windows x64 release ZIP locally
-.\scripts\build-release.ps1 -Version "0.7.0"
+.\scripts\build-release.ps1 -Version "0.8.0"
 ```
 
 To run from the editor, open `src/XivViewer.Godot/project.godot` in **Godot 4.7 (.NET)** and press **F5**.

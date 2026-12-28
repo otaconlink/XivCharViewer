@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D base_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D norm_tex : filter_linear_mipmap, repeat_enable;

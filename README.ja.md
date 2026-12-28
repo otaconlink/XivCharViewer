@@ -41,15 +41,15 @@
 - `ドキュメント\My Games\FINAL FANTASY XIV - A Realm Reborn`（OneDrive 同期フォルダや日本語版 Windows パスを含む）内の `FFXIV_CHARA_*.dat` を自動検出。
 - 任意の `.dat` ファイルの読み込みに加え、**現在のキャラクターを公式 212 バイト形式の `FFXIV_CHARA_XX.dat` として書き出し**て FFXIV ゲーム内キャラクリで読み込むこともできます。
 
-### ミラプリ（装備試着）・フェイスアクセサリー＆染色
-- **頭・胴・手・脚・足** の装備カタログに加え、**黄金のレガシー 7.0+ フェイスアクセサリー／眼鏡（730 種以上）** を頭装備と同時に装備可能（種族・性別制限 `EquipRaceCategory` 自動フィルタ対応）。
+### ミラプリ（装備試着）・フル装備セット・フェイスアクセサリー＆染色
+- **頭・胴・手・脚・足** の装備カタログに加え、**2,100 種以上のフル装備セット**（ロール別に整理・ワンクリックで全部位を一括装備）および **黄金のレガシー 7.0+ フェイスアクセサリー／眼鏡（730 種以上）** に対応（種族・性別制限 `EquipRaceCategory` 自動フィルタ対応）。
 - **公式カララント 125 色（`Stain`）** および **2 チャンネル染色（`Dye 1` / `Dye 2`）** に完全対応。
-- 従来形式（`characterlegacy.shpk`）、Dawntrail 形式（`character.shpk` の 64 バイト ColorSet・ネイティブ `Roughness` / `Metalness`）、透け素材（`characterstockings.shpk`）に対応。
+- 従来形式（`characterlegacy.shpk`）、Dawntrail 形式（`character.shpk` の 64 バイト ColorSet・ネイティブ `Roughness` / `Metalness`）、透け素材（`characterstockings.shpk`）に対応し、`.mtrl` の `HideBackfaces` に基づく片面／両面カリングでマントやコート裏地の Z ファイティングを防止。
 - **装備の重なり補正・種族バリエーション・`/visor` 対応:** `equipmentparameter.eqp`（64 ビット完全対応：フルフェイス兜内の顔・眼鏡非表示 `HeadShowHead`、帽子下の髪 `atr_kam`＋`shp_hib`、ミコッテ／エレゼン／アウラ／ヴィエラの耳・角、尻尾穴 `atr_tls`/`atr_tlh`）、`.imc` バリアントマスク、および `gimmickparameter.gmp`＋`extra_met.est` による頭装備 **`/visor`** 開閉・発光切替に対応。
 
 ### エモート・表情・ポーズエディター
 - 純 C# 実装の **Havok Tagfile v3 / v5** リーダー（`.sklb` / `.pap`）により、体ボーン（`b0001`）と種族別顔ボーン（`fXXXX`、計約 184 ボーン）を統合し、Mod 用カスタムスケルトンにも対応。
-- `hkaSplineCompressedAnimation`（`POLAR32` / `THREECOMP40` / `THREECOMP48` / 非圧縮）を完全デコードし、**250 種類以上の公式エモート** を種族別の身長リターゲティングおよび自然な尾の待機カーブ（`resident/idle.pap`）付きで再生可能。
+- `hkaSplineCompressedAnimation`（`POLAR32` / `THREECOMP40` / `THREECOMP48` / 非圧縮）を完全デコードし、**250 種類以上の公式エモートを 6 つの折りたたみカテゴリ**（挨拶・交流、リアクション・感情、ダンス、ポーズ・座る、戦闘・勝利、アクティビティ・スペシャル）で分類表示（種族別リターゲティングおよび自然な尾の待機カーブ `resident/idle.pap` 対応）。
 - **加算式フェイシャルアニメーション:** エモートに連動する表情（TMB `cfxf_*`）を自動適用し、**29 種類の表情**（`/smile`、`/wink`、`/angry`、`/sad` など）の個別選択や自動まばたき（`cfxb_blink1`）にも対応。
 - **手動ボーンポーズ編集:** 基本ポーズや一時停止中のエモートに対してボーンごとの X/Y/Z 回転を調整し、JSON 形式で保存／読み込み可能。
 
@@ -71,11 +71,13 @@
   10. クロマキー（ホワイト）
 - ***Aether & Gold* テーマ・3 言語 UI・マルチ入力対応:** ダークネイビーとシャンパンゴールドを基調とした UI、ボーダーレス全画面、全身／顔アップのワンクリックカメラ切替、**日本語 / English / Português (Brasil)** のリアルタイム切替、**マルチタッチ**操作、さらにマウス＆キーボードと自動切替される **Xbox Series コントローラー**（ベクターボタンアイコン表示）に完全対応。
 
-### Plugins タブ（Glamourer・Penumbra オプション連携）
+### Plugins タブ（Glamourer・Penumbra・Brio・Customize+ オプション連携）
 - **Glamourer 連携（折りたたみカード・ON/OFF トグル）:** PC に保存された Glamourer の `.json` デザインを自動検出して読み込み／保存でき、**Glamourer Base64 共有文字列のインポート／エクスポート**（キャラクリ・装備・2 チャンネル染色・フェイスアクセサリー・`/visor` 対応）も可能です。
 - **Penumbra Mod 連携（折りたたみカード・ON/OFF トグル・読み取り専用 VFS）:** ローカルの Penumbra Mod フォルダを読み込み、**`.pmp`** パッケージを `%AppData%\XivCharViewer\Mods` に展開して反映します（保存先パス表示・フォルダを開くボタン・ゴミ箱への安全なアンインストール対応。ゲーム本体や Penumbra フォルダは変更しません）。
   - Penumbra **FileVersion 3 / 4**（`meta.json`、`default_mod.json`、`group_*.json`）、ページ表示（`PageNames`）、全 4 種のオプショングループ（**`Single`**、**`Multi`**、**`Imc`** トグル、**`Combining`**）に対応。
   - 優先度スタッキング（上位 Mod が競合ファイルのみ上書き・`⚡` 競合表示）、メタ操作（**`Atr`**、**`Shp`**、**`Eqdp`**、**`Eqp`**、**`Imc`**、**`Est`**、**`Gmp`**）、GPU ネイティブ **BC7/BC5** テクスチャ描画（TexTools 連続ミップマップ補正対応）、`.mtrl` Sampler CRC32 解決、Havok v5 カスタムスケルトン、および対象装備・髪型のワンクリック **装備／適用** に対応。
+- **Brio ポーズ連携（折りたたみカード・ON/OFF トグル）:** PC の Brio / Anamnesis ポーズフォルダを自動検出し、**`.pose` (v1〜v3)** および **CMTool (`.cmp`)** をモデル空間で読み込み可能（全身／体のみ／表情のみ、回転・位置・スケール選択対応）。現在のポーズを GPose 互換の **Brio v3 `.pose`** として書き出せます。
+- **Customize+ 連携＆リアルタイム体型エディター（折りたたみカード・ON/OFF トグル）:** PC の Customize+ **プロファイル**（有効テンプレート統合）および **テンプレート（`.json` v4〜v7）**、**Base64 GZip v7** クリップボード入出力に対応。アプリ内で全ボーンのスケール・位置・回転・子への継承・左右反転コピーをリアルタイム編集し `.json` 保存できます。
 
 ### フォトスタジオ（スクリーンショット＆インタラクティブ切り抜き）
 - **HUD なし** のクリーンな 3D 撮影を **1×** または **2× スーパーサンプリング高解像度** で実行可能（撮影ボタンまたは `F12`）。
@@ -98,7 +100,7 @@
 | **.NET 10 SDK / C#** | ランタイム、エンジン非依存のコアライブラリおよびテストスイート | MIT | https://github.com/dotnet/runtime |
 
 ### FFXIV オープンソースコミュニティへの謝辞
-ゲーム本体を改変せずに読み取り専用の C# デコーダーを実装できたのは、**Penumbra**、**Glamourer**、**Anamnesis**、**Ktisis**、**TexTools / xivModdingFramework**、**FFXIVClientStructs** をはじめとする FFXIV オープンソースコミュニティによる公開仕様・ファイル形式研究（`.mdl`、`.mtrl`、`.tex`、`human.cmp`、`human.pbd`、`equipmentparameter.eqp`、`.pap`/Havok、`FFXIV_CHARA_*.dat`）の知見のおかげです。
+ゲーム本体を改変せずに読み取り専用の C# デコーダーを実装できたのは、**Penumbra**、**Glamourer**、**Brio**、**Customize+**、**Anamnesis**、**Ktisis**、**TexTools / xivModdingFramework**、**FFXIVClientStructs** をはじめとする FFXIV オープンソースコミュニティによる公開仕様・ファイル形式研究（`.mdl`、`.mtrl`、`.tex`、`human.cmp`、`human.pbd`、`equipmentparameter.eqp`、`.pap`/Havok、`.pose`、`FFXIV_CHARA_*.dat`）の知見のおかげです。
 
 ---
 
@@ -120,7 +122,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Aether & Gold テーマ・パネル・切り抜きモーダル
 │       └── Shaders/                 # PBR シェーダー（肌・片面/両面髪・眉・瞳・装備・背景）
 └── tests/
-    └── XivViewer.Core.Tests/        # ローカルゲームデータに対する 91 項目の検証テスト
+    └── XivViewer.Core.Tests/        # ローカルゲームデータに対する 109 項目の検証テスト
 ```
 
 ---
@@ -153,7 +155,7 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. （任意）Windows x64 配布用 ZIP をローカルで生成
-.\scripts\build-release.ps1 -Version "0.7.0"
+.\scripts\build-release.ps1 -Version "0.8.0"
 ```
 
 エディターから起動する場合は、**Godot 4.7 (.NET)** で `src/XivViewer.Godot/project.godot` を開いて **F5** を押してください。

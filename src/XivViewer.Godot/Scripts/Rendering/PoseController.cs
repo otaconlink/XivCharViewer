@@ -30,6 +30,18 @@ public sealed partial class PoseController : Node
     private Vector3 _bustScale = Vector3.One;
     private float _tailOrEarScale = 1.0f;
 
+    // Topological bone order (parents before children) & transitive descendant lists for Model-Space posing
+    private int[] _topoOrder = Array.Empty<int>();
+    private int[][] _descendants = Array.Empty<int[]>();
+
+    // Brio (.pose / .cmp) Model-Space pose layer
+    private BrioPoseData? _activeBrioPose;
+    private BrioImportOptions _brioOptions = new();
+
+    // Customize+ Model-Space bone customization layer (with parent-to-child propagation)
+    private bool _customizePlusEnabled;
+    private readonly Dictionary<string, CustomizeBoneTransform> _customizeBones = new(StringComparer.Ordinal);
+
     private static readonly string[] BustBones = ["j_mune_l", "j_mune_r"];
     // Child segment bones whose local position vector defines segment length (purely along +X in FFXIV .sklb).
     // Scaling their local translation changes ONLY length while preserving cross-section thickness and avoiding shear during emotes!
@@ -61,6 +73,9 @@ public sealed partial class PoseController : Node
     public float CurrentTime { get; private set; }
     public float Duration => _activeAnim?.Duration ?? 0f;
     public string? ActiveEmoteName => _activeAnim?.Name;
+    public string? ActiveBrioPoseName => _activeBrioPose?.Name;
+    public bool CustomizePlusEnabled => _customizePlusEnabled;
+    public int CustomizePlusEditedCount => _customizeBones.Values.Count(b => b.IsEdited());
 
     public void SetBodyProportions(Vector3 bustScale, float tailOrEarScale)
     {
@@ -94,7 +109,118 @@ public sealed partial class PoseController : Node
         _skeletonDecoder = skeletonDecoder;
         _blinkAnim = blinkAnim;
         _tailIdleAnim = tailIdleAnim;
+        BuildSkeletonHierarchyCache();
         ApplyCurrentPose();
+    }
+
+    /// <summary>
+    /// Applies a Brio/Anamnesis (.pose) or CMTool (.cmp) pose in Model Space.
+    /// When importing Full or BodyOnly poses, pauses any playing emote so the static pose holds cleanly.
+    /// </summary>
+    public void ApplyBrioPose(BrioPoseData pose, BrioImportOptions options)
+    {
+        _activeBrioPose = pose;
+        _brioOptions = options.Clone();
+
+        if (_brioOptions.Scope != BrioPoseScope.ExpressionOnly)
+        {
+            IsPlaying = false;
+            _activeAnim = null;
+            _emoteFacialAnim = null;
+            CurrentTime = 0f;
+            PlaybackTimeUpdated?.Invoke(0f, 0f);
+        }
+
+        ApplyCurrentPose();
+    }
+
+    public void ClearBrioPose()
+    {
+        if (_activeBrioPose is null) return;
+        _activeBrioPose = null;
+        ApplyCurrentPose();
+    }
+
+    /// <summary>
+    /// Captures the character's current Model-Space skeleton transforms for exporting a Brio v3 .pose file.
+    /// </summary>
+    public Dictionary<string, BrioBoneTransform> CaptureCurrentPoseForBrio()
+    {
+        var result = new Dictionary<string, BrioBoneTransform>(StringComparer.Ordinal);
+        if (_skel3D is null || _targetSkel is null)
+            return result;
+
+        for (int i = 0; i < _targetSkel.Bones.Count; i++)
+        {
+            string name = _targetSkel.Bones[i].Name;
+            if (string.IsNullOrEmpty(name)) continue;
+
+            var g = _skel3D.GetBoneGlobalPose(i);
+            var scale = g.Basis.Scale;
+            var rot = g.Basis.Orthonormalized().GetRotationQuaternion().Normalized();
+            result[name] = new BrioBoneTransform
+            {
+                Position = new System.Numerics.Vector3(g.Origin.X, g.Origin.Y, g.Origin.Z),
+                Rotation = new System.Numerics.Quaternion(rot.X, rot.Y, rot.Z, rot.W),
+                Scale = new System.Numerics.Vector3(scale.X, scale.Y, scale.Z),
+                HasPosition = true,
+                HasRotation = true,
+                HasScale = true
+            };
+        }
+
+        return result;
+    }
+
+    public void SetCustomizePlusEnabled(bool enabled)
+    {
+        _customizePlusEnabled = enabled;
+        ApplyCurrentPose();
+    }
+
+    public void SetCustomizePlusBones(IReadOnlyDictionary<string, CustomizeBoneTransform>? bones, bool enable = true)
+    {
+        _customizeBones.Clear();
+        if (bones is not null)
+        {
+            foreach (var (k, v) in bones)
+            {
+                if (v.IsEdited(includePropagationFlags: true))
+                    _customizeBones[k] = v.Clone();
+            }
+        }
+        _customizePlusEnabled = enable;
+        ApplyCurrentPose();
+    }
+
+    public CustomizeBoneTransform GetCustomizePlusBone(string boneName)
+        => _customizeBones.TryGetValue(boneName, out var tf) ? tf.Clone() : new CustomizeBoneTransform();
+
+    public void SetCustomizePlusBone(string boneName, CustomizeBoneTransform? transform)
+    {
+        if (transform is null || !transform.IsEdited(includePropagationFlags: true))
+            _customizeBones.Remove(boneName);
+        else
+            _customizeBones[boneName] = transform.Clone();
+
+        ApplyCurrentPose();
+    }
+
+    public void ResetCustomizePlus()
+    {
+        _customizeBones.Clear();
+        ApplyCurrentPose();
+    }
+
+    public Dictionary<string, CustomizeBoneTransform> GetActiveCustomizePlusBones()
+    {
+        var copy = new Dictionary<string, CustomizeBoneTransform>(StringComparer.Ordinal);
+        foreach (var (k, v) in _customizeBones)
+        {
+            if (v.IsEdited(includePropagationFlags: true))
+                copy[k] = v.Clone();
+        }
+        return copy;
     }
 
     public void PlayAnimation(DecodedAnimation anim, DecodedAnimation? linkedFacialAnim = null)
@@ -383,7 +509,11 @@ public sealed partial class PoseController : Node
             ApplyVisorBoneRotation("j_ex_met_vc", _visorEntry.RotationC * eased);
         }
 
-        // 3. Overlay Manual Bone Euler Offsets (works on top of Rest Pose, Emotes, AND Facial Expressions!)
+        // 2c. Apply active Brio (.pose / .cmp) Model-Space pose layer
+        if (_activeBrioPose is not null && _activeBrioPose.Bones.Count > 0)
+            ApplyBrioPoseLayer(_activeBrioPose, _brioOptions);
+
+        // 3. Overlay Manual Bone Euler Offsets (works on top of Rest Pose, Emotes, Brio Poses, AND Facial Expressions!)
         foreach (var (boneName, eulerDeg) in _manualEulerDeg)
         {
             int boneIdx = _targetSkel.FindBone(boneName);
@@ -420,7 +550,304 @@ public sealed partial class PoseController : Node
                 _skel3D.SetBonePosePosition(idx, curPos * _tailOrEarScale);
             }
         }
+
+        // 5. Apply Customize+ Model-Space bone customizations (Scale / Position / Rotation + Propagation)
+        if (_customizePlusEnabled && _customizeBones.Count > 0)
+            ApplyCustomizePlusLayer();
     }
+
+    private void BuildSkeletonHierarchyCache()
+    {
+        if (_targetSkel is null || _targetSkel.Bones.Count == 0)
+        {
+            _topoOrder = Array.Empty<int>();
+            _descendants = Array.Empty<int[]>();
+            return;
+        }
+
+        int n = _targetSkel.Bones.Count;
+        var children = new List<int>[n];
+        for (int i = 0; i < n; i++) children[i] = new List<int>();
+
+        var roots = new List<int>();
+        for (int i = 0; i < n; i++)
+        {
+            int p = _targetSkel.Bones[i].ParentIndex;
+            if (p >= 0 && p < n && p != i)
+                children[p].Add(i);
+            else
+                roots.Add(i);
+        }
+
+        // BFS topological order (guarantees every parent appears before all descendants)
+        var order = new List<int>(n);
+        var visited = new bool[n];
+        var q = new Queue<int>();
+        foreach (int r in roots)
+        {
+            visited[r] = true;
+            q.Enqueue(r);
+        }
+        while (q.Count > 0)
+        {
+            int cur = q.Dequeue();
+            order.Add(cur);
+            foreach (int c in children[cur])
+            {
+                if (!visited[c])
+                {
+                    visited[c] = true;
+                    q.Enqueue(c);
+                }
+            }
+        }
+        for (int i = 0; i < n; i++)
+        {
+            if (!visited[i]) order.Add(i);
+        }
+        _topoOrder = order.ToArray();
+
+        // Precompute transitive descendants for each bone (for Customize+ PropagateChildren)
+        _descendants = new int[n][];
+        for (int i = 0; i < n; i++)
+        {
+            if (children[i].Count == 0)
+            {
+                _descendants[i] = Array.Empty<int>();
+                continue;
+            }
+
+            var desc = new List<int>();
+            var dq = new Queue<int>(children[i]);
+            while (dq.Count > 0)
+            {
+                int c = dq.Dequeue();
+                desc.Add(c);
+                foreach (int gc in children[c])
+                    dq.Enqueue(gc);
+            }
+            _descendants[i] = desc.ToArray();
+        }
+    }
+
+    private void ComputeModelSpaceFromLocal(out Vector3[] mPos, out Quaternion[] mRot, out Vector3[] mScale)
+    {
+        int n = _targetSkel!.Bones.Count;
+        mPos = new Vector3[n];
+        mRot = new Quaternion[n];
+        mScale = new Vector3[n];
+
+        for (int k = 0; k < _topoOrder.Length; k++)
+        {
+            int i = _topoOrder[k];
+            var lPos = _skel3D!.GetBonePosePosition(i);
+            var lRot = _skel3D.GetBonePoseRotation(i);
+            var lScale = _skel3D.GetBonePoseScale(i);
+
+            int p = _targetSkel.Bones[i].ParentIndex;
+            if (p < 0 || p >= n || p == i)
+            {
+                mPos[i] = lPos;
+                mRot[i] = lRot.Normalized();
+                mScale[i] = lScale;
+            }
+            else
+            {
+                mPos[i] = mPos[p] + (mRot[p] * MulComp(mScale[p], lPos));
+                mRot[i] = (mRot[p] * lRot).Normalized();
+                mScale[i] = MulComp(mScale[p], lScale);
+            }
+        }
+    }
+
+    private void ApplyBrioPoseLayer(BrioPoseData pose, BrioImportOptions opts)
+    {
+        if (_skel3D is null || _targetSkel is null || _topoOrder.Length == 0)
+            return;
+
+        int n = _targetSkel.Bones.Count;
+        var mPos = new Vector3[n];
+        var mRot = new Quaternion[n];
+        var mScale = new Vector3[n];
+
+        bool applyPos = opts.ApplyPosition || opts.Scope == BrioPoseScope.ExpressionOnly;
+
+        for (int k = 0; k < _topoOrder.Length; k++)
+        {
+            int i = _topoOrder[k];
+            var bone = _targetSkel.Bones[i];
+            var lPos = _skel3D.GetBonePosePosition(i);
+            var lRot = _skel3D.GetBonePoseRotation(i);
+            var lScale = _skel3D.GetBonePoseScale(i);
+
+            int p = bone.ParentIndex;
+            Vector3 curPos;
+            Quaternion curRot;
+            Vector3 curScale;
+
+            if (p < 0 || p >= n || p == i)
+            {
+                curPos = lPos;
+                curRot = lRot.Normalized();
+                curScale = lScale;
+            }
+            else
+            {
+                curPos = mPos[p] + (mRot[p] * MulComp(mScale[p], lPos));
+                curRot = (mRot[p] * lRot).Normalized();
+                curScale = MulComp(mScale[p], lScale);
+            }
+
+            if (BrioPoseService.ShouldApplyBoneForScope(bone.Name, opts.Scope) &&
+                pose.Bones.TryGetValue(bone.Name, out var brioBone))
+            {
+                if (opts.ApplyRotation && brioBone.HasRotation)
+                    curRot = ToGodotQuat(brioBone.Rotation).Normalized();
+
+                if (applyPos && brioBone.HasPosition)
+                    curPos = ToGodotVec3(brioBone.Position);
+
+                if (opts.ApplyScale && brioBone.HasScale)
+                    curScale = ToGodotVec3(brioBone.Scale);
+            }
+
+            mPos[i] = curPos;
+            mRot[i] = curRot;
+            mScale[i] = curScale;
+        }
+
+        // Convert Model-Space back to Godot local bone poses so downstream manual edits & Creator sliders layer naturally
+        for (int k = 0; k < _topoOrder.Length; k++)
+        {
+            int i = _topoOrder[k];
+            int p = _targetSkel.Bones[i].ParentIndex;
+            if (p < 0 || p >= n || p == i)
+            {
+                _skel3D.SetBonePosePosition(i, mPos[i]);
+                _skel3D.SetBonePoseRotation(i, mRot[i]);
+                _skel3D.SetBonePoseScale(i, mScale[i]);
+            }
+            else
+            {
+                var invPRot = mRot[p].Inverse();
+                var lRot = (invPRot * mRot[i]).Normalized();
+                var lPos = SafeDiv(invPRot * (mPos[i] - mPos[p]), mScale[p]);
+                var lScale = SafeDiv(mScale[i], mScale[p]);
+                _skel3D.SetBonePosePosition(i, lPos);
+                _skel3D.SetBonePoseRotation(i, lRot);
+                _skel3D.SetBonePoseScale(i, lScale);
+            }
+        }
+    }
+
+    private void ApplyCustomizePlusLayer()
+    {
+        if (_skel3D is null || _targetSkel is null || _topoOrder.Length == 0)
+            return;
+
+        ComputeModelSpaceFromLocal(out var mPos, out var mRot, out var mScale);
+        int n = _targetSkel.Bones.Count;
+
+        // 1. Handle n_root specially (matches CustomizePlus ArmatureManager: scales/translates whole character around origin)
+        if (_customizeBones.TryGetValue("n_root", out var rootTf) && rootTf.IsEdited())
+        {
+            var rScale = ToGodotVec3(rootTf.Scaling);
+            var rRot = ToGodotQuat(rootTf.GetRotationQuaternion());
+            var rTrans = ToGodotVec3(rootTf.Translation);
+            bool hasRScale = (rScale - Vector3.One).LengthSquared() > 1e-6f && rScale.X != 0f && rScale.Y != 0f && rScale.Z != 0f;
+            bool hasRRot = rootTf.Rotation.LengthSquared() > 1e-4f;
+            bool hasRTrans = rTrans.LengthSquared() > 1e-8f;
+
+            for (int i = 0; i < n; i++)
+            {
+                if (hasRScale)
+                {
+                    mPos[i] = MulComp(mPos[i], rScale);
+                    mScale[i] = MulComp(mScale[i], rScale);
+                }
+                if (hasRRot)
+                {
+                    mPos[i] = rRot * mPos[i];
+                    mRot[i] = (rRot * mRot[i]).Normalized();
+                }
+                if (hasRTrans)
+                    mPos[i] += rTrans;
+            }
+        }
+
+        // 2. Apply per-bone Model-Space transforms & exact Customize+ PropagateChildren in topological order
+        for (int k = 0; k < _topoOrder.Length; k++)
+        {
+            int idx = _topoOrder[k];
+            string boneName = _targetSkel.Bones[idx].Name;
+            if (boneName == "n_root")
+                continue;
+
+            if (!_customizeBones.TryGetValue(boneName, out var ctf) || !ctf.IsEdited())
+                continue;
+
+            var initialPos = mPos[idx];
+            var initialRot = mRot[idx];
+            var initialScale = mScale[idx];
+
+            var cScale = ToGodotVec3(ctf.Scaling);
+            var newScale = MulComp(initialScale, cScale);
+            var rotDelta = ToGodotQuat(ctf.GetRotationQuaternion());
+            var newRot = (initialRot * rotDelta).Normalized();
+            var newPos = initialPos + (newRot * ToGodotVec3(ctf.Translation));
+
+            mPos[idx] = newPos;
+            mRot[idx] = newRot;
+            mScale[idx] = newScale;
+
+            bool propT = ctf.PropagateTranslation && ctf.Translation.LengthSquared() > 1e-8f;
+            bool propR = ctf.PropagateRotation && ctf.Rotation.LengthSquared() > 1e-4f;
+            bool propS = ctf.PropagateScale &&
+                         ((cScale - Vector3.One).LengthSquared() > 1e-6f ||
+                          (ctf.ChildScalingIndependent && (ToGodotVec3(ctf.ChildScaling) - Vector3.One).LengthSquared() > 1e-6f));
+
+            if (propT || propR || propS)
+            {
+                var deltaRot = (newRot * initialRot.Inverse()).Normalized();
+                var childScaleTarget = ctf.ChildScalingIndependent
+                    ? MulComp(initialScale, ToGodotVec3(ctf.ChildScaling))
+                    : newScale;
+                var deltaScale = SafeDiv(childScaleTarget, initialScale);
+                var anchorPos = propT ? newPos : initialPos;
+
+                foreach (int d in _descendants[idx])
+                {
+                    var offset = mPos[d] - initialPos;
+                    if (propS)
+                    {
+                        offset = MulComp(offset, deltaScale);
+                        mScale[d] = MulComp(mScale[d], deltaScale);
+                    }
+                    if (propR)
+                    {
+                        offset = deltaRot * offset;
+                        mRot[d] = (deltaRot * mRot[d]).Normalized();
+                    }
+                    mPos[d] = anchorPos + offset;
+                }
+            }
+        }
+
+        // 3. Push exact Model-Space transforms to Skeleton3D global pose buffer so non-propagating scales never shear/distort children!
+        for (int k = 0; k < _topoOrder.Length; k++)
+        {
+            int i = _topoOrder[k];
+            var basis = new Basis(mRot[i]) * Basis.FromScale(mScale[i]);
+            _skel3D.SetBoneGlobalPose(i, new Transform3D(basis, mPos[i]));
+        }
+    }
+
+    private static Quaternion ToGodotQuat(System.Numerics.Quaternion q) => new(q.X, q.Y, q.Z, q.W);
+    private static Vector3 MulComp(Vector3 a, Vector3 b) => new(a.X * b.X, a.Y * b.Y, a.Z * b.Z);
+    private static Vector3 SafeDiv(Vector3 a, Vector3 b) => new(
+        Mathf.Abs(b.X) > 1e-5f ? a.X / b.X : a.X,
+        Mathf.Abs(b.Y) > 1e-5f ? a.Y / b.Y : a.Y,
+        Mathf.Abs(b.Z) > 1e-5f ? a.Z / b.Z : a.Z);
 
     private void ApplyFacialLayer(DecodedAnimation facial, float timeSec)
     {

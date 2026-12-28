@@ -13,6 +13,12 @@ public sealed class AppSettings
     public string? PenumbraModsDirectory { get; set; }
     public List<string> EnabledPenumbraMods { get; set; } = new();
     public Dictionary<string, Dictionary<string, List<string>>> PenumbraModOptions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool EnableBrioIntegration { get; set; }
+    public string? BrioPosesDirectory { get; set; }
+
+    public bool EnableCustomizePlusIntegration { get; set; }
+    public string? CustomizePlusDirectory { get; set; }
 }
 
 /// <summary>

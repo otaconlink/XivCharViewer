@@ -109,6 +109,29 @@ public sealed record FacewearItem(
     ushort ModelId,
     ushort VariantId);
 
+public sealed record EquipmentSet(
+    string Name,
+    uint IconId,
+    ushort ModelId,
+    ushort VariantId,
+    byte EquipLevel,
+    EquipRestrictionFlags AllowedTargets,
+    string RestrictionLabel,
+    IReadOnlyDictionary<EquipmentSlot, EquipmentItem> Pieces)
+{
+    public int PieceCount => Pieces.Count;
+
+    public bool CanBeEquippedBy(XivClan clan, XivGender gender)
+    {
+        foreach (var piece in Pieces.Values)
+        {
+            if (!piece.CanBeEquippedBy(clan, gender))
+                return false;
+        }
+        return Pieces.Count > 0;
+    }
+}
+
 public sealed class EquippedSlotState
 {
     public EquipmentItem? Item { get; set; }

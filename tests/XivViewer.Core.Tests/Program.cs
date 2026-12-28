@@ -642,4 +642,170 @@ finally
     if (Directory.Exists(tmpSklDir)) Directory.Delete(tmpSklDir, recursive: true);
 }
 
+// 17. Brio (.pose v3 & legacy CMTool .cmp) + Customize+ (v7 Base64/GZip, Profiles, Templates, Mirroring & Exact YawPitchRoll)
+var sampleBrioBones = new Dictionary<string, BrioBoneTransform>
+{
+    ["n_hara"] = new()
+    {
+        Position = new System.Numerics.Vector3(0.0f, 0.92f, 0.01f),
+        Rotation = System.Numerics.Quaternion.Normalize(System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitY, 0.35f)),
+        Scale = System.Numerics.Vector3.One,
+        HasPosition = true,
+        HasRotation = true,
+        HasScale = true
+    },
+    ["j_kao"] = new()
+    {
+        Position = new System.Numerics.Vector3(0.0f, 1.48f, 0.02f),
+        Rotation = System.Numerics.Quaternion.Normalize(System.Numerics.Quaternion.CreateFromAxisAngle(System.Numerics.Vector3.UnitX, -0.2f)),
+        Scale = System.Numerics.Vector3.One,
+        HasPosition = true,
+        HasRotation = true,
+        HasScale = true
+    },
+    ["j_f_eye_l"] = new()
+    {
+        Position = new System.Numerics.Vector3(0.03f, 1.52f, 0.07f),
+        Rotation = System.Numerics.Quaternion.Identity,
+        Scale = System.Numerics.Vector3.One,
+        HasPosition = true,
+        HasRotation = true,
+        HasScale = true
+    }
+};
+string brioJson = BrioPoseService.ExportPoseJson(sampleBrioBones, "0801", 1);
+var brioParsed = BrioPoseService.ParsePoseJson(brioJson, "RoundTripPose");
+Assert(brioParsed.FileVersion == 3 && brioParsed.Bones.Count == 3 && brioParsed.RaceSexId == "0801" && brioParsed.FaceId == 1,
+    $"Brio v3 .pose exported & re-parsed cleanly ({brioParsed.Bones.Count} bones)");
+Assert(MathF.Abs(brioParsed.Bones["n_hara"].Position.Y - 0.92f) < 0.0001f &&
+       MathF.Abs(System.Numerics.Quaternion.Dot(brioParsed.Bones["j_kao"].Rotation, sampleBrioBones["j_kao"].Rotation)) > 0.9999f,
+    "Brio v3 .pose preserves exact Model-Space positions & quaternions");
+Assert(BrioPoseService.ShouldApplyBoneForScope("n_hara", BrioPoseScope.BodyOnly) &&
+       !BrioPoseService.ShouldApplyBoneForScope("j_f_eye_l", BrioPoseScope.BodyOnly) &&
+       BrioPoseService.ShouldApplyBoneForScope("j_f_eye_l", BrioPoseScope.ExpressionOnly) &&
+       !BrioPoseService.ShouldApplyBoneForScope("n_hara", BrioPoseScope.ExpressionOnly),
+    "Brio BodyOnly and ExpressionOnly bone scopes filter facial vs body bones accurately");
+
+// Anamnesis friendly names & legacy CMTool .cmp hex-float parsing
+string anaJson = """{ "Bones": { "Head": { "Position": "0, 1.5, 0", "Rotation": "0, 0, 0, 1", "Scale": "1, 1, 1" } } }""";
+var anaParsed = BrioPoseService.ParsePoseJson(anaJson, "AnamnesisTest");
+Assert(anaParsed.Bones.ContainsKey("j_kao"), "BrioPoseService sanitizes Anamnesis friendly bone names (Head -> j_kao)");
+
+string cmpJson = """{ "Race": "4", "SpineA": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 80 3F", "SpineASize": "00 00 80 3F 00 00 80 3F 00 00 80 3F" }""";
+var cmpParsed = BrioPoseService.ParsePoseJson(cmpJson, "LegacyCmp", isCmToolHint: true);
+Assert(cmpParsed.IsLegacyCmTool && cmpParsed.Bones.TryGetValue("j_sebo_a", out var cmpSpine) && cmpSpine.HasRotation && MathF.Abs(cmpSpine.Rotation.W - 1f) < 0.0001f,
+    "BrioPoseService parses legacy CMTool (.cmp) hex-float quaternions & scales cleanly");
+
+// Customize+ v7 Base64 (GZip with inner version byte) + Profile multi-template merging + Mirroring
+var cpTpl1 = new CustomizeTemplate
+{
+    Name = "Body Proportions",
+    Bones = new Dictionary<string, CustomizeBoneTransform>
+    {
+        ["n_root"] = new() { Scaling = new System.Numerics.Vector3(1.05f, 1.05f, 1.05f) },
+        ["j_mune_l"] = new()
+        {
+            Scaling = new System.Numerics.Vector3(1.25f, 1.20f, 1.25f),
+            Translation = new System.Numerics.Vector3(0.01f, 0.0f, 0.02f),
+            Rotation = new System.Numerics.Vector3(10f, -5f, 3f),
+            PropagateScale = true
+        }
+    }
+};
+string cpB64 = CustomizePlusService.ExportTemplateToBase64(cpTpl1);
+var cpDecoded = CustomizePlusService.ImportFromBase64OrJson(cpB64);
+bool hasBust = cpDecoded.Bones.TryGetValue("j_mune_l", out var cpBust);
+Assert(cpDecoded.Version == CustomizeTemplate.CurrentVersion &&
+       cpDecoded.Name == "Body Proportions" &&
+       hasBust &&
+       MathF.Abs(cpBust!.Scaling.X - 1.25f) < 0.0001f &&
+       MathF.Abs(cpBust.Rotation.X - 10f) < 0.001f &&
+       cpBust.PropagateScale,
+    $"Customize+ v7 Base64 (GZip + inner version byte) round-trips cleanly ({cpB64.Length} chars)");
+
+var cpMirror = cpBust!.GetMirrored();
+Assert(CustomizePlusService.GetMirrorBoneName("j_mune_l") == "j_mune_r" &&
+       MathF.Abs(cpMirror.Translation.Z - (-0.02f)) < 0.0001f &&
+       MathF.Abs(cpMirror.Rotation.X - (-10f)) < 0.001f &&
+       MathF.Abs(cpMirror.Rotation.Z - 3f) < 0.001f,
+    "Customize+ bone mirroring flips Z translation and X/Y rotations to twin _r bone");
+
+var cpTpl2 = new CustomizeTemplate
+{
+    Name = "Head Override",
+    Bones = new Dictionary<string, CustomizeBoneTransform>
+    {
+        ["j_kao"] = new() { Scaling = new System.Numerics.Vector3(0.95f, 0.95f, 0.95f) }
+    }
+};
+var cpTplDisabled = new CustomizeTemplate
+{
+    Name = "Disabled Override",
+    Bones = new Dictionary<string, CustomizeBoneTransform>
+    {
+        ["j_kao"] = new() { Scaling = new System.Numerics.Vector3(2.0f, 2.0f, 2.0f) }
+    }
+};
+var cpProfile = new CustomizeProfile
+{
+    Name = "Main Character",
+    Enabled = true,
+    TemplateIds = [cpTpl1.UniqueId, cpTpl2.UniqueId, cpTplDisabled.UniqueId],
+    DisabledTemplateIds = [cpTplDisabled.UniqueId]
+};
+var mergedCp = cpProfile.ResolveMergedBones(new Dictionary<Guid, CustomizeTemplate>
+{
+    [cpTpl1.UniqueId] = cpTpl1,
+    [cpTpl2.UniqueId] = cpTpl2,
+    [cpTplDisabled.UniqueId] = cpTplDisabled
+});
+Assert(mergedCp.Count == 3 && MathF.Abs(mergedCp["j_kao"].Scaling.X - 0.95f) < 0.0001f,
+    $"Customize+ Profile merges enabled templates and ignores disabled templates ({mergedCp.Count} bones)");
+
+// 18. Complete Armor Sets catalog & Emote Grouping by Type
+int totalSets = equipment.GetSetCount();
+Assert(totalSets > 500, $"EquipmentCatalog grouped {totalSets} complete/multi-piece armor sets from game data");
+var typeBSets = equipment.SearchSets("No.2 Type B", 10, XivClan.SeekerOfTheSun, XivGender.Female, onlyCompatible: true);
+Assert(typeBSets.Count > 0 && typeBSets[0].PieceCount == 5,
+    $"Complete set lookup resolved '{typeBSets.FirstOrDefault()?.Name}' ({typeBSets.FirstOrDefault()?.PieceCount} pieces)");
+var abyssosSets = equipment.SearchSets("Abyssos", 20, XivClan.SeekerOfTheSun, XivGender.Female, onlyCompatible: true);
+Assert(abyssosSets.Count >= 5 && abyssosSets.Any(s => s.Name.Contains("of Maiming", StringComparison.OrdinalIgnoreCase) && s.PieceCount == 5),
+    $"Role-separated raid armor sets resolved cleanly ({abyssosSets.Count} Abyssos sets)");
+
+var emoteGroupsPopulated = Enum.GetValues<EmoteGroup>().All(g => emotes.GetCountByGroup(g) > 0);
+Assert(emoteGroupsPopulated,
+    $"All 6 EmoteGroup categories populated ({string.Join(", ", Enum.GetValues<EmoteGroup>().Select(g => $"{g}={emotes.GetCountByGroup(g)}"))})");
+var danceResults = emotes.SearchEmotes("Dance", 50, EmoteGroup.Dances);
+var sitResults = emotes.SearchEmotes("Sit", 50, EmoteGroup.Poses);
+Assert(danceResults.Count > 0 && sitResults.Count > 0,
+    $"Emote category filter returns expected matches (Dances='Dance' -> {danceResults.Count}, Poses='Sit' -> {sitResults.Count})");
+
+// 19. EQP forearm vs upper-arm sleeve hiding (Abyssos Fending Hands=0x0D & Abyss Gauntlets Hands=0x0F) + HideBackfaces Z-fighting guard
+var fendingSet = equipment.SearchSets("Abyssos of Fending", 5, XivClan.SeekerOfTheSun, XivGender.Female, true).FirstOrDefault();
+Assert(fendingSet is not null && fendingSet.PieceCount == 5, "Loaded Abyssos of Fending set for EQP arm-gap regression check");
+var fendingState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female };
+foreach (var (slot, item) in fendingSet!.Pieces) fendingState.Equipment[slot].Item = item;
+var eqpCheck = new EqpService(game);
+var fendingBodyHidden = eqpCheck.GetHiddenAttributesForBody(fendingState, tailVisible: true);
+Assert(fendingBodyHidden.Contains("atr_hij") && !fendingBodyHidden.Contains("atr_ude"),
+    "Mid-forearm gauntlets (0x0D, Abyssos Gauntlets of Fending) hide forearm atr_hij while keeping upper arm atr_ude visible");
+var fendingFeetHidden = eqpCheck.GetHiddenAttributesForFeet(fendingState);
+Assert(!fendingFeetHidden.Contains("atr_leg"),
+    "LegsHideBootsS does not strip atr_leg from long knee boots (Abyssos Sollerets 0x0F)");
+var longGauntlet = equipment.GetItemsByModel(328, EquipmentSlot.Hands).FirstOrDefault();
+if (longGauntlet is not null)
+{
+    fendingState.Equipment[EquipmentSlot.Hands].Item = longGauntlet;
+    var longBodyHidden = eqpCheck.GetHiddenAttributesForBody(fendingState, tailVisible: true);
+    Assert(longBodyHidden.Contains("atr_hij") && longBodyHidden.Contains("atr_ude"),
+        "Full-arm gauntlets (0x0F, Abyss Gauntlets) hide both forearm atr_hij and upper arm atr_ude");
+}
+var scoutingSet = equipment.SearchSets("Abyssos of Scouting", 5, XivClan.SeekerOfTheSun, XivGender.Female, true).FirstOrDefault();
+var scoutState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female };
+foreach (var (slot, item) in scoutingSet!.Pieces) scoutState.Equipment[slot].Item = item;
+var scoutParts = modelDec.DecodeCharacter(scoutState, equipment);
+var scoutBodyMesh = scoutParts.FirstOrDefault(p => p.PartSlot == "Gear_Body")?.Meshes.FirstOrDefault();
+Assert(scoutBodyMesh?.Material?.HideBackfaces == true,
+    "Abyssos Coat of Scouting material exposes HideBackfaces=true (prevents coplanar cape/lining Z-fighting)");
+
 Console.WriteLine($"\nALL {passed} CHECKS PASSED!");

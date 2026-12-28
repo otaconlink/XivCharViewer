@@ -97,6 +97,7 @@ public sealed partial class PluginsPanel : VBoxContainer
         _penEnableToggle.SetPressedNoSignal(_settings.EnablePenumbraIntegration);
         _penBody.Visible = _settings.EnablePenumbraIntegration;
 
+        InitializeBrioAndCustomize();
         UpdateAccordionHeaders();
         RefreshGlamourerDesigns();
         RefreshPenumbraMods(applyVfs: applyVfsOnInit && _settings.EnablePenumbraIntegration);
@@ -106,7 +107,10 @@ public sealed partial class PluginsPanel : VBoxContainer
     {
         BuildGlamourerSection();
         BuildPenumbraSection();
+        BuildBrioSection();
+        BuildCustomizePlusSection();
         BuildDialogs();
+        BuildBrioAndCustomizeDialogs();
         UpdateAccordionHeaders();
     }
 
@@ -124,6 +128,8 @@ public sealed partial class PluginsPanel : VBoxContainer
         string pState = _settings.EnablePenumbraIntegration ? L.T("plug.active") : L.T("plug.inactive");
         _penAccordionBtn.Text = $"{pArrow}  Penumbra Mods   ({pState})";
         XivTheme.StylePillActionButton(_penAccordionBtn, highlighted: _settings.EnablePenumbraIntegration);
+
+        UpdateBrioAndCustomizeHeaders();
     }
 
     // =========================================================================

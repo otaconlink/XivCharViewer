@@ -21,6 +21,7 @@ public sealed class CharacterAssembler
     private readonly Shader? _hairAlphaShader;
     private readonly Shader? _eyeShader;
     private readonly Shader? _gearShader;
+    private readonly Shader? _gear2SidedShader;
     private readonly Shader? _tattooShader;
     private readonly List<ShaderMaterial> _headGearMaterials = new();
 
@@ -33,6 +34,7 @@ public sealed class CharacterAssembler
         _hairAlphaShader = GD.Load<Shader>("res://Shaders/ffxiv_hair_alpha.gdshader");
         _eyeShader = GD.Load<Shader>("res://Shaders/ffxiv_eye.gdshader");
         _gearShader = GD.Load<Shader>("res://Shaders/ffxiv_gear.gdshader");
+        _gear2SidedShader = GD.Load<Shader>("res://Shaders/ffxiv_gear_2sided.gdshader");
         _tattooShader = GD.Load<Shader>("res://Shaders/ffxiv_tattoo.gdshader");
     }
 
@@ -297,9 +299,13 @@ public sealed class CharacterAssembler
         }
 
         // 4. Equipment / Glamour & Hair Accessories with ColorSet + 2-Channel Dyes
+        // Honor official MTRL HideBackfaces (0x01) flag: double-shell capes/coats/skirts set HideBackfaces=true (cull_back)
+        // so opposite-winding inner linings never Z-fight/flicker; single-sheet 2-sided fabrics use _gear2SidedShader (cull_disabled).
         if (_gearShader is not null && (part.EquipmentSlot.HasValue || isHairAccessory || mesh.Material?.ColorSetRows is not null))
         {
-            var sm = new ShaderMaterial { Shader = _gearShader };
+            bool hideBackfaces = mesh.Material?.HideBackfaces ?? true;
+            var chosenGearShader = hideBackfaces ? _gearShader : (_gear2SidedShader ?? _gearShader);
+            var sm = new ShaderMaterial { Shader = chosenGearShader };
             if (diffuseTex is not null) { sm.SetShaderParameter("base_tex", diffuseTex); sm.SetShaderParameter("has_base_tex", true); }
             if (normalTex is not null)
             {
