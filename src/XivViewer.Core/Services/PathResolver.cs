@@ -98,10 +98,41 @@ public static class PathResolver
         _ => [raceCode, 101, 201]
     };
 
+    /// <summary>
+    /// Official FFXIV body material racial fallback chain (e.g. Miqo'te F c0801, Elezen F c0601, Roegadyn F c1001
+    /// share Midlander F c0201 body skin/Bibo+/mod materials; Elezen M / Miqo'te M / Viera M share c0101).
+    /// </summary>
+    public static int[] GetBodyMaterialRaceFallbacks(int raceCode) => raceCode switch
+    {
+        101 => [101],
+        201 => [201],
+        301 => [301, 101],
+        401 => [401, 201],
+        501 => [501, 101],
+        601 => [601, 201],
+        701 => [701, 101],
+        801 => [801, 201],
+        901 => [901, 101],
+        1001 => [1001, 201],
+        1101 => [1101, 101],
+        1201 => [1201, 1101, 201],
+        1301 => [1301, 101],
+        1401 => [1401, 201],
+        1501 => [1501, 901, 101],
+        1601 => [1601, 201],
+        1701 => [1701, 101],
+        1801 => [1801, 201],
+        _ => [raceCode, raceCode % 200 == 1 ? 101 : 201]
+    };
+
     public static string? ResolveEquipmentModelPath(GameDataService data, int targetRaceCode, ushort modelId, EquipmentSlot slot)
     {
         foreach (int rc in GetEquipmentRaceFallbacks(targetRaceCode))
         {
+            // Honor Penumbra EQDP manipulation overrides (Entry bit 1 == 0 disables racial model to force c0201/c0101 fallback)
+            if (data.TryGetEqdpOverride(rc, modelId, slot, out bool hasModel) && !hasModel)
+                continue;
+
             var path = GetEquipmentModelPath(rc, modelId, slot);
             if (data.FileExists(path))
                 return path;
@@ -242,24 +273,53 @@ public static class PathResolver
         if (clean.Contains('/') && data.FileExists(clean))
             return clean;
 
-        // Remap shared body skin material (mt_cXXXXb0001_a.mtrl) to the character's own race/clan skin material
+        // Remap shared body skin/mod material (mt_cXXXXb0001_a.mtrl, custom body framework materials, etc.)
+        // along the character's official racial body material fallback chain (e.g. Miqo'te F 801 -> 201, Au Ra Xaela 1401 b0101 -> b0001 -> 201)
         if (targetRaceCode.HasValue &&
             clean.StartsWith("mt_c", StringComparison.OrdinalIgnoreCase) &&
             clean.Length >= 13 &&
             clean[8] == 'b')
         {
-            var suffix = clean[13..]; // e.g. "_a.mtrl"
-            int tr = targetRaceCode.Value;
-            foreach (int bid in targetBodyId != 1 ? new[] { targetBodyId, 1 } : new[] { 1 })
+            var suffix = clean[13..]; // e.g. "_a.mtrl", "_bibo.mtrl"
+            int[] bodyVariants = variant != 1 ? [variant, 1] : [1];
+            string? TryResolveBodySuffix(string matSuffix)
             {
-                var racialName = $"mt_c{tr:D4}b{bid:D4}{suffix}";
-                var racialPathV = $"chara/human/c{tr:D4}/obj/body/b{bid:D4}/material/v{variant:D4}/{racialName}";
-                if (data.FileExists(racialPathV))
-                    return racialPathV;
+                foreach (int rc in GetBodyMaterialRaceFallbacks(targetRaceCode.Value))
+                {
+                    int[] bodyIds = (rc == targetRaceCode.Value && targetBodyId != 1) ? [targetBodyId, 1] : [1];
+                    foreach (int bid in bodyIds)
+                    {
+                        var racialName = $"mt_c{rc:D4}b{bid:D4}{matSuffix}";
+                        foreach (int v in bodyVariants)
+                        {
+                            var racialPathV = $"chara/human/c{rc:D4}/obj/body/b{bid:D4}/material/v{v:D4}/{racialName}";
+                            if (data.FileExists(racialPathV))
+                                return racialPathV;
+                        }
 
-                var racialPath = $"chara/human/c{tr:D4}/obj/body/b{bid:D4}/material/{racialName}";
-                if (data.FileExists(racialPath))
-                    return racialPath;
+                        var racialPath = $"chara/human/c{rc:D4}/obj/body/b{bid:D4}/material/{racialName}";
+                        if (data.FileExists(racialPath))
+                            return racialPath;
+                    }
+                }
+                return null;
+            }
+
+            var resolvedBody = TryResolveBodySuffix(suffix);
+            if (resolvedBody is not null)
+                return resolvedBody;
+
+            // Graceful fallback when a clothing mod references a body-framework skin material without a body mod enabled underneath:
+            // fall back to vanilla racial skin (_a.mtrl) instead of rendering an invisible torso.
+            // (Optional non-skin addon materials without an installed .mtrl still return null and stay cleanly hidden.)
+            if (suffix.Equals("_bibo.mtrl", StringComparison.OrdinalIgnoreCase) ||
+                suffix.Equals("_tbse.mtrl", StringComparison.OrdinalIgnoreCase) ||
+                suffix.Equals("_gen3.mtrl", StringComparison.OrdinalIgnoreCase) ||
+                suffix.Equals("_b.mtrl", StringComparison.OrdinalIgnoreCase))
+            {
+                var vanillaSkin = TryResolveBodySuffix("_a.mtrl");
+                if (vanillaSkin is not null)
+                    return vanillaSkin;
             }
         }
 

@@ -10,7 +10,7 @@
 ![Godot 4.7 .NET](https://img.shields.io/badge/Godot-4.7%20(.NET%20%2F%20Forward%2B)-478CBF?logo=godotengine&logoColor=white)
 ![Lumina](https://img.shields.io/badge/Lumina-8.x%20(Read--Only)-C8A86B)
 ![AI Assisted](https://img.shields.io/badge/Desenvolvido%20com-IA%20(Google%20Antigravity)-58B4FF)
-![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/Licen%C3%A7a-PolyForm%20Noncommercial%201.0.0-D97706)
+![Licença: GPL v3](https://img.shields.io/badge/Licen%C3%A7a-GPLv3-blue.svg)
 
 Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** para criação, importação de presets, glamour, poses, emotes e estúdio de fotos 3D de personagens de *Final Fantasy XIV* (compatível com **Dawntrail 7.x**), lendo diretamente os arquivos locais do jogo em modo **estritamente somente leitura (read-only)**.
 
@@ -20,7 +20,7 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 
 > **Aviso Legal e Modo Somente Leitura**
 >
-> Este repositório **não contém nem distribui** nenhum asset, modelo 3D, textura, animação ou dado proprietário da Square Enix. O aplicativo apenas lê os arquivos `.sqpack` e presets `.dat` da instalação local de *Final Fantasy XIV* que o próprio usuário já possui no PC, sem escrever ou modificar nada na pasta do jogo. Arquivos gerados pelo usuário ficam exclusivamente em pastas locais do usuário (`%AppData%\XivCharViewer\Poses` para poses e `Imagens\XivCharViewer` para fotos salvas rapidamente).
+> Este repositório **não contém nem distribui** nenhum asset, modelo 3D, textura, animação ou dado proprietário da Square Enix. O aplicativo apenas lê os arquivos `.sqpack` e presets `.dat` da instalação local de *Final Fantasy XIV* que o próprio usuário já possui no PC, sem escrever ou modificar nada na pasta do jogo. Arquivos gerados pelo usuário ficam exclusivamente em pastas locais do usuário (`%AppData%\XivCharViewer\Poses` para poses, `%AppData%\XivCharViewer\Mods` para pacotes `.pmp` importados, `%AppData%\XivCharViewer\settings.json` para preferências e `Imagens\XivCharViewer` para fotos salvas rapidamente).
 
 ---
 
@@ -37,12 +37,12 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 - **Seletores visuais oficiais:** grades com miniaturas decodificadas do jogo (`CharaMakeType` / `CharaMakeCustomize`) para Rosto, Cabelo (com busca por número, ID interno compatível com *Glamourer* e filtro *Modern Aesthetics*) e Cauda/Orelhas.
 - **Paletas oficiais:** cores lidas diretamente de `chara/xls/charamake/human.cmp` (192 cores para Pele, Cabelo, Mechas, Olhos e Tatuagens; 96 cores Claro/Escuro para Lábios e Pintura Facial).
 
-### Importador de Presets Oficiais do FFXIV (`.dat`)
+### Importador e Exportador de Presets Oficiais do FFXIV (`.dat`)
 - Detecta automaticamente os presets salvos pelo criador de personagens do jogo (`FFXIV_CHARA_*.dat`) em `Documentos\My Games\FINAL FANTASY XIV - A Realm Reborn` (incluindo pastas sincronizadas no OneDrive e nomes localizados no Windows).
-- Permite também abrir qualquer arquivo `.dat` manualmente, importando raça, clã, gênero, proporções, traços faciais, cabelo, cores, características faciais, lábios e pintura facial em um clique.
+- Permite abrir qualquer arquivo `.dat` manualmente **e exportar o personagem atual para um arquivo oficial `FFXIV_CHARA_XX.dat` de 212 bytes** compatível com o Criador de Personagens do FFXIV.
 
-### Glamour, Equipamentos e Tinturas
-- Catálogo pesquisável com milhares de peças equipáveis (**Cabeça, Tronco, Mãos, Pernas e Pés**) e filtro automático de restrições por raça e gênero (`EquipRaceCategory`).
+### Glamour, Equipamentos, Facewear e Tinturas
+- Catálogo pesquisável com milhares de peças equipáveis (**Cabeça, Tronco, Mãos, Pernas e Pés**) + **Óculos / Facewear do Dawntrail 7.0+ (730+ itens)** equipáveis em paralelo com chapéus e capacetes, com filtro automático de restrições por raça e gênero (`EquipRaceCategory`).
 - **125 tinturas oficiais (`Stain`)** com suporte completo a **2 canais de tintura** (`Dye 1` e `Dye 2`).
 - Suporte aos formatos de material clássico (`characterlegacy.shpk`), Dawntrail (`character.shpk` com ColorSet de 64 bytes, `Roughness` e `Metalness` nativos) e tecidos translúcidos (`characterstockings.shpk`).
 - **Recorte anti-clipping, variantes raciais e `/visor`:** suporte completo aos 64 bits do `equipmentparameter.eqp` (calças/botas, mangas/luvas, ocultação de topo do cabelo `atr_kam` + `shp_hib` sob chapéus, orelhas/chifres de Miqo'te/Elezen/Au Ra/Viera, buraco de cauda racial `atr_tls`/`atr_tlh`), máscaras `.imc` e alternância de **`/visor`** animado/brilho via `gimmickparameter.gmp` e `extra_met.est`.
@@ -70,6 +70,12 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
   9. Chroma Key (Verde)
   10. Chroma Key (Branco)
 - **Interface *Aether & Gold*:** tema inspirado no visual moderno de *Final Fantasy*, com suporte a modo janela maximizada / tela cheia em janela e câmera orbital com enquadramento rápido (**Corpo** / **Rosto**).
+
+### Aba Plugins (Integrações Opcionais com Glamourer e Penumbra)
+- **Integração Glamourer (cartão retrátil liga/desliga):** detecta automaticamente os presets `.json` salvos pelo Glamourer no PC, permite carregar/salvar presets e **importar/exportar strings Base64 do Glamourer** (incluindo aparência, roupas, 2 tinturas, Facewear e `/visor`).
+- **Integração Penumbra (cartão retrátil liga/desliga, VFS somente-leitura):** lê sua pasta local de mods do Penumbra e importa pacotes **`.pmp`** para `%AppData%\XivCharViewer\Mods` sem alterar arquivos do jogo nem do Penumbra.
+  - Compatível com Penumbra **FileVersion 3 e 4** (`meta.json`, `default_mod.json`, `group_*.json`), páginas (`PageNames`) e todos os 4 tipos de grupo (**`Single`**, **`Multi`**, **`Imc`** toggles e **`Combining`**).
+  - Suporta empilhamento por prioridade (mods acima sobrescrevem os de baixo apenas nos arquivos em conflito, com indicador `⚡`), manipulações de metadados (**`Atr`**, **`Shp`**, **`Eqdp`**, **`Eqp`**, **`Imc`**), leitura de samplers CRC32 nos `.mtrl`, fallback de ossos customizados e lista de **Itens Afetados** com botão **`Equipar`** em 1 clique.
 
 ### Estúdio de Captura de Fotos (Screenshot & Recorte)
 - Captura limpa da cena 3D **sem HUD**, com opção de resolução nativa (**1×**) ou **2× (supersampling)** para máxima nitidez, acessível pelo botão de foto ou pela tecla `F12`.
@@ -114,7 +120,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Tema Aether & Gold, painéis, seletores e modal de recorte
 │       └── Shaders/                 # Shaders PBR (pele, cabelo 1/2-sided, sobrancelhas, olhos, gear, skybox)
 └── tests/
-    └── XivViewer.Core.Tests/        # Suíte de validação (32 testes sobre dados reais do jogo)
+    └── XivViewer.Core.Tests/        # Suíte de validação (69 testes sobre dados reais do jogo)
 ```
 
 ---
@@ -147,7 +153,7 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. (Opcional) Gerar o pacote .zip pronto para Windows x64 localmente
-.\scripts\build-release.ps1 -Version "0.5.0"
+.\scripts\build-release.ps1 -Version "0.6.0"
 ```
 
 Para executar a aplicação pelo editor, abra `src/XivViewer.Godot/project.godot` no **Godot 4.7 (.NET)** e pressione **F5**.
@@ -161,11 +167,6 @@ Para executar a aplicação pelo editor, abra `src/XivViewer.Godot/project.godot
 
 ---
 
-## Licença (Uso Não Comercial)
+## Licença
 
-Este projeto é distribuído sob a licença **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`PolyForm-Noncommercial-1.0.0`).
-
-- **Permitido:** uso pessoal, estudo, modificações e redistribuição gratuita para fins não comerciais.
-- **Não permitido:** comercialização, venda deste software ou derivados, ou uso em produtos/serviços comerciais.
-
-> Required Notice: Copyright (c) 2026 otaconlink (https://github.com/otaconlink/XivCharViewer)
+Este projeto é distribuído sob a **[GNU General Public License v3.0](LICENSE)** (`GPL-3.0-only`), garantindo compatibilidade com o ecossistema open source de plugins da comunidade FFXIV (como Glamourer e Penumbra).

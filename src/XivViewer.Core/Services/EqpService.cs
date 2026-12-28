@@ -65,11 +65,13 @@ public sealed class EqpService
         HeadShowVieraHat         = 0x02_00_00UL << 40,
     }
 
+    private readonly GameDataService _data;
     private readonly byte[] _eqpData;
     private readonly ulong _blockMask;
 
     public EqpService(GameDataService data)
     {
+        _data = data;
         var raw = data.GetFile<FileResource>("chara/xls/equipmentparameter/equipmentparameter.eqp");
         _eqpData = raw?.Data ?? [];
         _blockMask = _eqpData.Length >= 8 ? BitConverter.ToUInt64(_eqpData, 0) : 0UL;
@@ -104,7 +106,29 @@ public sealed class EqpService
             eqState.Item is not null &&
             eqState.Item.CanBeEquippedBy(state.Clan, state.Gender))
         {
-            return (EqpFlags)GetRawEntry(eqState.Item.ModelId);
+            ulong raw = GetRawEntry(eqState.Item.ModelId);
+            // Apply active Penumbra Eqp manipulation override for this slot (e.g. bodysuits hiding legs)
+            if (_data.TryGetEqpOverride(eqState.Item.ModelId, slot, out ulong modBits))
+            {
+                (ulong mask, int shift) = slot switch
+                {
+                    EquipmentSlot.Body => (0x0000_0000_0000_FFFFUL, 0),
+                    EquipmentSlot.Legs => (0x0000_0000_00FF_0000UL, 16),
+                    EquipmentSlot.Hands => (0x0000_0000_FF00_0000UL, 24),
+                    EquipmentSlot.Feet => (0x0000_00FF_0000_0000UL, 32),
+                    EquipmentSlot.Head => (0xFFFF_FF00_0000_0000UL, 40),
+                    _ => (0UL, 0)
+                };
+                if (mask != 0UL)
+                {
+                    // Support both Penumbra's pre-shifted 64-bit EqpEntry and unshifted slot-local values
+                    ulong shifted = ((modBits & mask) == 0UL && modBits > 0UL && modBits <= (mask >> shift))
+                        ? (modBits << shift)
+                        : (modBits & mask);
+                    raw = (raw & ~mask) | (shifted & mask);
+                }
+            }
+            return (EqpFlags)raw;
         }
         return EqpFlags.None;
     }
@@ -271,11 +295,14 @@ public sealed class EqpService
         if (!DoesLegsHideFeet(state))
         {
             var feet = GetSlotEntry(state, EquipmentSlot.Feet);
-            if (feet.HasFlag(EqpFlags.FeetEnabled))
+            byte feetByte = (byte)(((ulong)feet >> 32) & 0xFF);
+            if ((feetByte & 0x01) != 0)
             {
-                if (feet.HasFlag(EqpFlags.FeetHideCalf))
+                // 0x03 (Emperor's New Boots / sandals) & 0x0B (shoes) hide nothing;
+                // 0x0D (mid-calf boots) hides atr_sne; 0x0F (knee/thigh-high boots) hides atr_sne + atr_hiz.
+                if ((feetByte & 0x04) != 0)
                     hidden.Add("atr_sne");
-                if (feet.HasFlag(EqpFlags.FeetHideKnee))
+                if ((feetByte & 0x06) == 0x06)
                     hidden.Add("atr_hiz");
             }
         }
@@ -303,11 +330,14 @@ public sealed class EqpService
         if (!DoesBodyHideHands(state))
         {
             var hands = GetSlotEntry(state, EquipmentSlot.Hands);
-            if (hands.HasFlag(EqpFlags.HandsEnabled))
+            byte handsByte = (byte)(((ulong)hands >> 24) & 0xFF);
+            if ((handsByte & 0x01) != 0)
             {
-                if (hands.HasFlag(EqpFlags.HandsHideForearm))
+                // 0x03/0x73/0x13 (Emperor's New Gloves / wrist gloves) hide nothing;
+                // 0x0D (mid-forearm gloves) hides atr_ude; 0x0F (elbow-length gauntlets) hides atr_ude + atr_hij.
+                if ((handsByte & 0x04) != 0)
                     hidden.Add("atr_ude");
-                if (hands.HasFlag(EqpFlags.HandsHideElbow))
+                if ((handsByte & 0x06) == 0x06)
                     hidden.Add("atr_hij");
             }
         }
@@ -365,10 +395,11 @@ public sealed class EqpService
                 if (!DoesBodyHideHands(state))
                 {
                     var hands = GetSlotEntry(state, EquipmentSlot.Hands);
-                    if (hands.HasFlag(EqpFlags.HandsEnabled))
+                    byte handsByte = (byte)(((ulong)hands >> 24) & 0xFF);
+                    if ((handsByte & 0x01) != 0)
                     {
-                        if (hands.HasFlag(EqpFlags.HandsHideForearm)) shapes.Add("shp_ude");
-                        if (hands.HasFlag(EqpFlags.HandsHideElbow)) shapes.Add("shp_hij");
+                        if ((handsByte & 0x04) != 0) shapes.Add("shp_ude");
+                        if ((handsByte & 0x06) == 0x06) shapes.Add("shp_hij");
                     }
                 }
                 var head = GetEffectiveHeadEntry(state);
@@ -380,10 +411,11 @@ public sealed class EqpService
                 if (!DoesLegsHideFeet(state))
                 {
                     var feet = GetSlotEntry(state, EquipmentSlot.Feet);
-                    if (feet.HasFlag(EqpFlags.FeetEnabled))
+                    byte feetByte = (byte)(((ulong)feet >> 32) & 0xFF);
+                    if ((feetByte & 0x01) != 0)
                     {
-                        if (feet.HasFlag(EqpFlags.FeetHideCalf)) shapes.Add("shp_sne");
-                        if (feet.HasFlag(EqpFlags.FeetHideKnee)) shapes.Add("shp_hiz");
+                        if ((feetByte & 0x04) != 0) shapes.Add("shp_sne");
+                        if ((feetByte & 0x06) == 0x06) shapes.Add("shp_hiz");
                     }
                 }
                 break;

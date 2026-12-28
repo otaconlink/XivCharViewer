@@ -48,11 +48,8 @@ public sealed class MaterialDecoder
         var stringTable = raw.Data.AsSpan((int)stringTableStart, stringTableSize);
         string shaderName = ReadNullTerminated(stringTable, shaderNameOffset);
 
+        var rawTexPaths = new string[textureCount];
         var texPaths = new List<string>(textureCount);
-        DecodedTexture? diffuse = null;
-        DecodedTexture? normal = null;
-        DecodedTexture? mask = null;
-        DecodedTexture? idTex = null;
 
         ms.Position = 16L;
         for (int i = 0; i < textureCount; i++)
@@ -61,32 +58,12 @@ public sealed class MaterialDecoder
             _ = br.ReadUInt16(); // flags
 
             string path = ReadNullTerminated(stringTable, offset);
-            if (string.IsNullOrWhiteSpace(path))
-                continue;
-            if (path.Contains("dummy", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            if (!_data.FileExists(path))
-                continue;
-
-            texPaths.Add(path);
-            var lower = path.ToLowerInvariant();
-
-            if (idTex is null && (lower.EndsWith("_id.tex") || lower.Contains("_id.")))
+            rawTexPaths[i] = path;
+            if (!string.IsNullOrWhiteSpace(path) &&
+                !path.Contains("dummy", StringComparison.OrdinalIgnoreCase) &&
+                _data.FileExists(path))
             {
-                idTex = _textures.Decode(path);
-            }
-            else if (diffuse is null && (lower.EndsWith("_d.tex") || lower.EndsWith("_base.tex") || lower.Contains("_d.")))
-            {
-                diffuse = _textures.Decode(path);
-            }
-            else if (normal is null && (lower.EndsWith("_n.tex") || lower.EndsWith("_norm.tex") || lower.Contains("_n.")))
-            {
-                normal = _textures.Decode(path);
-            }
-            else if (mask is null && (lower.EndsWith("_m.tex") || lower.EndsWith("_mask.tex") || lower.EndsWith("_s.tex") || lower.EndsWith("_index.tex")))
-            {
-                mask = _textures.Decode(path);
+                texPaths.Add(path);
             }
         }
 
@@ -98,16 +75,106 @@ public sealed class MaterialDecoder
             colorSetRows = ParseColorSet(ms, br, dataSetStart, dataSetSize, shaderName);
         }
 
-        // Read Material ShaderFlags (located 8 bytes after the ColorSet/DataSet block:
-        // u16 shaderConstDataSize, u16 shaderKeyCount, u16 shaderConstCount, u16 samplerCount, u32 flags).
-        // Bit 0 (0x01) = HideBackfaces (cull_back) — critical for hair meshes with duplicated opposite-winding cards!
+        // Read Material tail header:
+        // u16 shaderConstDataSize, u16 shaderKeyCount, u16 shaderConstCount, u16 samplerCount, u32 shaderFlags
+        // Bit 0 (0x01) = HideBackfaces (cull_back), Bit 4 (0x10) = EnableTranslucency
         bool hideBackfaces = false;
-        long flagsOffset = dataSetStart + dataSetSize + 8L;
-        if (flagsOffset + 4L <= raw.Data.Length)
+        bool enableTranslucency = false;
+        var samplerByTexIdx = new Dictionary<int, uint>();
+        long tailStart = dataSetStart + dataSetSize;
+        if (tailStart + 12L <= raw.Data.Length)
         {
-            ms.Position = flagsOffset;
+            ms.Position = tailStart;
+            _ = br.ReadUInt16(); // shaderConstDataSize
+            ushort keyCount = br.ReadUInt16();
+            ushort constCount = br.ReadUInt16();
+            ushort samplerCount = br.ReadUInt16();
             uint shaderFlags = br.ReadUInt32();
             hideBackfaces = (shaderFlags & 0x01) != 0;
+            enableTranslucency = (shaderFlags & 0x10) != 0;
+
+            long samplersStart = tailStart + 12L + keyCount * 8L + constCount * 8L;
+            if (samplerCount > 0 && samplersStart + samplerCount * 12L <= raw.Data.Length)
+            {
+                ms.Position = samplersStart;
+                for (int s = 0; s < samplerCount; s++)
+                {
+                    uint samplerId = br.ReadUInt32();
+                    _ = br.ReadUInt32(); // samplerFlags
+                    byte texIdx = br.ReadByte();
+                    ms.Position += 3; // padding
+                    if (texIdx < textureCount)
+                        samplerByTexIdx[texIdx] = samplerId;
+                }
+            }
+        }
+
+        // Resolve textures using exact FFXIV Sampler CRC32 bindings first (handles arbitrary custom mod texture filenames),
+        // then filename heuristics as fallback.
+        const uint SamplerDiffuseId = 0x115306BEu; // g_SamplerDiffuse
+        const uint SamplerNormalId = 0x0C5EC1F1u;  // g_SamplerNormal
+        const uint SamplerMaskId = 0x8A4E82B6u;    // g_SamplerMask
+        const uint SamplerIndexId = 0x565F8FD8u;   // g_SamplerIndex
+
+        DecodedTexture? diffuse = null;
+        DecodedTexture? normal = null;
+        DecodedTexture? mask = null;
+        DecodedTexture? idTex = null;
+        var assignedIndices = new HashSet<int>();
+
+        foreach (var (texIdx, samplerId) in samplerByTexIdx)
+        {
+            string path = rawTexPaths[texIdx];
+            if (string.IsNullOrWhiteSpace(path) || path.Contains("dummy", StringComparison.OrdinalIgnoreCase) || !_data.FileExists(path))
+                continue;
+
+            switch (samplerId)
+            {
+                case SamplerDiffuseId when diffuse is null:
+                    diffuse = _textures.Decode(path);
+                    assignedIndices.Add(texIdx);
+                    break;
+                case SamplerNormalId when normal is null:
+                    normal = _textures.Decode(path);
+                    assignedIndices.Add(texIdx);
+                    break;
+                case SamplerMaskId when mask is null:
+                    mask = _textures.Decode(path);
+                    assignedIndices.Add(texIdx);
+                    break;
+                case SamplerIndexId when idTex is null:
+                    idTex = _textures.Decode(path);
+                    assignedIndices.Add(texIdx);
+                    break;
+            }
+        }
+
+        for (int i = 0; i < textureCount; i++)
+        {
+            if (assignedIndices.Contains(i))
+                continue;
+
+            string path = rawTexPaths[i];
+            if (string.IsNullOrWhiteSpace(path) || path.Contains("dummy", StringComparison.OrdinalIgnoreCase) || !_data.FileExists(path))
+                continue;
+
+            var lower = path.ToLowerInvariant();
+            if (idTex is null && (lower.EndsWith("_id.tex") || lower.EndsWith("_index.tex") || lower.Contains("_id.")))
+            {
+                idTex = _textures.Decode(path);
+            }
+            else if (diffuse is null && (lower.EndsWith("_d.tex") || lower.EndsWith("_base.tex") || lower.Contains("_d.")))
+            {
+                diffuse = _textures.Decode(path);
+            }
+            else if (normal is null && (lower.EndsWith("_n.tex") || lower.EndsWith("_norm.tex") || lower.Contains("_n.")))
+            {
+                normal = _textures.Decode(path);
+            }
+            else if (mask is null && (lower.EndsWith("_m.tex") || lower.EndsWith("_mask.tex") || lower.EndsWith("_s.tex") || lower.EndsWith("_multi.tex") || lower.Contains("_mask_")))
+            {
+                mask = _textures.Decode(path);
+            }
         }
 
         return new DecodedMaterial
@@ -115,6 +182,7 @@ public sealed class MaterialDecoder
             SourcePath = mtrlPath,
             ShaderPackageName = shaderName,
             HideBackfaces = hideBackfaces,
+            EnableTranslucency = enableTranslucency,
             DiffuseTexture = diffuse,
             NormalTexture = normal,
             MaskTexture = mask,

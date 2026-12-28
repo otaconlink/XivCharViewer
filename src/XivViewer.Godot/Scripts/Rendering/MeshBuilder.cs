@@ -71,7 +71,7 @@ public static class MeshBuilder
 
             int defaultBone = partSlot switch
             {
-                "Face" or "Hair" or "Ear" or "Gear_Head" => fallbackHead,
+                "Face" or "Hair" or "Ear" or "Gear_Head" or "Gear_Facewear" => fallbackHead,
                 "Gear_Body" or "Body_top" => fallbackSpineC,
                 "Tail" or "Gear_Legs" or "Body_dwn" => fallbackPelvis,
                 _ => fallbackRoot

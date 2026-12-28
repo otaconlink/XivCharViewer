@@ -1,0 +1,937 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using XivViewer.Core.Models;
+
+namespace XivViewer.Core.Services;
+
+public readonly record struct PenumbraAtrManipulation(string Attribute, bool Entry);
+
+public readonly record struct PenumbraShpManipulation(string Shape, bool Entry);
+
+public readonly record struct PenumbraEqdpManipulation(
+    int RaceCode,
+    ushort SetId,
+    EquipmentSlot Slot,
+    bool HasMaterial,
+    bool HasModel);
+
+public readonly record struct PenumbraEqpManipulation(
+    ushort SetId,
+    EquipmentSlot Slot,
+    ulong EntryBits);
+
+public readonly record struct PenumbraImcOverride(
+    ushort SetId,
+    EquipmentSlot Slot,
+    int Variant,          // 0 = AllVariants
+    bool OnlyAttributes,
+    int MaterialId,
+    ushort AttributeMask);
+
+public sealed class PenumbraImcGroupSpec
+{
+    public ushort PrimaryId { get; init; }
+    public EquipmentSlot Slot { get; init; }
+    public int Variant { get; init; } = 1;
+    public bool AllVariants { get; init; }
+    public bool OnlyAttributes { get; init; }
+    public int DefaultMaterialId { get; init; } = 1;
+    public ushort DefaultAttributeMask { get; init; } = 0x03FF;
+}
+
+public sealed class PenumbraModConflictInfo
+{
+    public int FilesWon { get; set; }
+    public int FilesOverridden { get; set; }
+    public HashSet<string> ConflictsWithMods { get; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class PenumbraVfsState
+{
+    public Dictionary<string, string> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> FileSwaps { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, bool> AttributeOverrides { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, bool> ShapeOverrides { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<(int RaceCode, ushort SetId, EquipmentSlot Slot), (bool HasMaterial, bool HasModel)> EqdpOverrides { get; } = new();
+    public Dictionary<(ushort SetId, EquipmentSlot Slot), ulong> EqpOverrides { get; } = new();
+    public Dictionary<(ushort SetId, EquipmentSlot Slot, int Variant), PenumbraImcOverride> ImcOverrides { get; } = new();
+
+    /// <summary>
+    /// Tracks per-mod conflict statistics across stacked mods (higher priority mod wins conflicting files).
+    /// </summary>
+    public Dictionary<string, PenumbraModConflictInfo> ConflictsByMod { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public int TotalFileCount => Files.Count + FileSwaps.Count;
+    public int TotalManipulationCount =>
+        AttributeOverrides.Count + ShapeOverrides.Count + EqdpOverrides.Count + EqpOverrides.Count + ImcOverrides.Count;
+}
+
+public sealed class PenumbraOptionEntry
+{
+    public string Name { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+    public int Priority { get; init; }
+    public ushort ImcAttributeMask { get; init; }
+    public Dictionary<string, string> Files { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> FileSwaps { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<PenumbraAtrManipulation> AtrManipulations { get; } = new();
+    public List<PenumbraShpManipulation> ShpManipulations { get; } = new();
+    public List<PenumbraEqdpManipulation> EqdpManipulations { get; } = new();
+    public List<PenumbraEqpManipulation> EqpManipulations { get; } = new();
+    public List<PenumbraImcOverride> ImcManipulations { get; } = new();
+}
+
+public sealed class PenumbraOptionGroup
+{
+    public string Name { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+    public string Type { get; init; } = "Single"; // "Single", "Multi", "Imc", "Combining"
+    public int Priority { get; init; }
+    public int Page { get; init; }
+    public uint DefaultSettings { get; init; }
+    public PenumbraImcGroupSpec? ImcSpec { get; init; }
+    public List<PenumbraOptionEntry> Options { get; } = new();
+    /// <summary>
+    /// For "Combining" groups: indexed by the option bitmask (0..(2^N-1)).
+    /// </summary>
+    public List<PenumbraOptionEntry> CombiningData { get; } = new();
+
+    public bool IsMultiSelect =>
+        string.Equals(Type, "Multi", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Type, "Imc", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Type, "Combining", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True for mandatory single-option groups (e.g. "Required Files: ..." or "Default" with 1 option)
+    /// that are always active and do not need a user dropdown.
+    /// </summary>
+    public bool IsFixedSingleOption => !IsMultiSelect && Options.Count <= 1;
+}
+
+public sealed class PenumbraModInfo
+{
+    public string FolderName { get; init; } = string.Empty;
+    public string ModDirectory { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public string Author { get; init; } = string.Empty;
+    public string Version { get; init; } = string.Empty;
+    public string Description { get; init; } = string.Empty;
+    public Dictionary<int, string> PageNames { get; } = new();
+    public Dictionary<string, string> DefaultFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> DefaultFileSwaps { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<PenumbraAtrManipulation> DefaultAtrManipulations { get; } = new();
+    public List<PenumbraShpManipulation> DefaultShpManipulations { get; } = new();
+    public List<PenumbraEqdpManipulation> DefaultEqdpManipulations { get; } = new();
+    public List<PenumbraEqpManipulation> DefaultEqpManipulations { get; } = new();
+    public List<PenumbraImcOverride> DefaultImcManipulations { get; } = new();
+    public List<PenumbraOptionGroup> Groups { get; } = new();
+
+    public int TotalFileCount => DefaultFiles.Count + DefaultFileSwaps.Count
+        + Groups.Sum(g => g.Options.Sum(o => o.Files.Count + o.FileSwaps.Count)
+                        + g.CombiningData.Sum(o => o.Files.Count + o.FileSwaps.Count));
+
+    public int ConfigurableGroupCount => Groups.Count(g => !g.IsFixedSingleOption);
+
+    /// <summary>
+    /// Extracts all equipment (ModelId, EquipmentSlot) pairs affected by this mod's files or manipulations,
+    /// so the UI can show "Changed Items" (e.g. Southern Seas Swimsuit for e0317) and offer 1-click Equip.
+    /// </summary>
+    public List<(ushort ModelId, EquipmentSlot Slot)> GetAffectedEquipmentTargets()
+    {
+        var targets = new HashSet<(ushort, EquipmentSlot)>();
+
+        void ScanPath(string path)
+        {
+            var m = EquipPathRegex.Match(path);
+            if (!m.Success)
+                return;
+
+            if (!ushort.TryParse(m.Groups[1].Value, out ushort modelId))
+                return;
+
+            string suffix = m.Groups[2].Value.ToLowerInvariant();
+            EquipmentSlot? slot = suffix switch
+            {
+                "met" => EquipmentSlot.Head,
+                "top" => EquipmentSlot.Body,
+                "glv" => EquipmentSlot.Hands,
+                "dwn" => EquipmentSlot.Legs,
+                "sho" => EquipmentSlot.Feet,
+                _ => null
+            };
+            if (slot.HasValue)
+                targets.Add((modelId, slot.Value));
+        }
+
+        void ScanEntry(
+            Dictionary<string, string> files,
+            Dictionary<string, string> swaps,
+            List<PenumbraEqdpManipulation> eqdps,
+            List<PenumbraEqpManipulation> eqps,
+            List<PenumbraImcOverride> imcs)
+        {
+            foreach (var k in files.Keys) ScanPath(k);
+            foreach (var k in swaps.Keys) ScanPath(k);
+            foreach (var e in eqdps) targets.Add((e.SetId, e.Slot));
+            foreach (var e in eqps) targets.Add((e.SetId, e.Slot));
+            foreach (var e in imcs) targets.Add((e.SetId, e.Slot));
+        }
+
+        ScanEntry(DefaultFiles, DefaultFileSwaps, DefaultEqdpManipulations, DefaultEqpManipulations, DefaultImcManipulations);
+        foreach (var g in Groups)
+        {
+            if (g.ImcSpec is { PrimaryId: > 0 } imcSpec)
+                targets.Add((imcSpec.PrimaryId, imcSpec.Slot));
+            foreach (var o in g.Options)
+                ScanEntry(o.Files, o.FileSwaps, o.EqdpManipulations, o.EqpManipulations, o.ImcManipulations);
+            foreach (var o in g.CombiningData)
+                ScanEntry(o.Files, o.FileSwaps, o.EqdpManipulations, o.EqpManipulations, o.ImcManipulations);
+        }
+
+        return targets.OrderBy(t => t.Item1).ThenBy(t => t.Item2).ToList();
+    }
+
+    private static readonly Regex EquipPathRegex = new(
+        @"chara/equipment/e(\d{4})/(?:model|material|texture)/.*_e?\d{4}_(met|top|glv|dwn|sho)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+}
+
+/// <summary>
+/// Read-only Penumbra mod scanner, .pmp archive importer, and Virtual File System (VFS) resolver.
+/// Supports Penumbra FileVersion 3 (meta.json + default_mod.json + group_*.json) and FileVersion 4 (v1.7+ unified meta.json),
+/// all 4 group types (Single, Multi, Imc, Combining), Option/Group priorities, per-file priority stacking with conflict reports,
+/// and meta manipulations (Atr, Shp, Eqdp, Eqp, Imc).
+/// </summary>
+public static class PenumbraModService
+{
+    public static string LocalImportedModsDirectory => Path.Combine(AppSettingsService.SettingsDirectory, "Mods");
+
+    /// <summary>
+    /// Auto-detects Penumbra's ModDirectory from %AppData%\XIVLauncher\pluginConfigs\Penumbra.json.
+    /// </summary>
+    public static string? AutoDetectModDirectory()
+    {
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string[] configCandidates =
+        [
+            Path.Combine(appData, "XIVLauncher", "pluginConfigs", "Penumbra.json"),
+            Path.Combine(appData, "XIVLauncherCN", "pluginConfigs", "Penumbra.json")
+        ];
+
+        foreach (string cfg in configCandidates)
+        {
+            if (!File.Exists(cfg))
+                continue;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(cfg));
+                if (doc.RootElement.TryGetProperty("ModDirectory", out var md) && md.ValueKind == JsonValueKind.String)
+                {
+                    string? dir = md.GetString();
+                    if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                        return dir;
+                }
+            }
+            catch
+            {
+                // Ignore malformed config
+            }
+        }
+
+        return Directory.Exists(LocalImportedModsDirectory) ? LocalImportedModsDirectory : null;
+    }
+
+    /// <summary>
+    /// Lists all valid Penumbra mods found in %AppData%\XivCharViewer\Mods and the configured Penumbra ModDirectory
+    /// (deduplicated safely by FolderName).
+    /// </summary>
+    public static List<PenumbraModInfo> ScanMods(string? primaryModDirectory)
+    {
+        var result = new List<PenumbraModInfo>();
+        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void ScanRoot(string? root)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+                return;
+
+            try
+            {
+                foreach (string subDir in Directory.EnumerateDirectories(root))
+                {
+                    string full = Path.GetFullPath(subDir);
+                    if (!seenDirs.Add(full))
+                        continue;
+
+                    var mod = LoadModFromDirectory(full);
+                    if (mod is not null && seenFolders.Add(mod.FolderName))
+                        result.Add(mod);
+                }
+            }
+            catch
+            {
+                // Ignore inaccessible dirs
+            }
+        }
+
+        // Scan locally imported .pmp mods first so freshly imported packages always take precedence if names overlap
+        ScanRoot(LocalImportedModsDirectory);
+        ScanRoot(primaryModDirectory);
+
+        result.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        return result;
+    }
+
+    /// <summary>
+    /// Imports a .pmp (Penumbra Mod Package = ZIP) file into %AppData%\XivCharViewer\Mods\ (never touches FFXIV or Penumbra folders).
+    /// Flattens single-directory wrapped archives so ScanMods always discovers meta.json on restart.
+    /// </summary>
+    public static PenumbraModInfo? ImportPmpArchive(string pmpFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(pmpFilePath) || !File.Exists(pmpFilePath))
+            return null;
+
+        string baseName = Path.GetFileNameWithoutExtension(pmpFilePath);
+        string safeFolder = string.Concat(baseName.Where(c => !Path.GetInvalidFileNameChars().Contains(c))).Trim();
+        if (string.IsNullOrEmpty(safeFolder))
+            safeFolder = $"Mod_{DateTime.Now:yyyyMMdd_HHmmss}";
+
+        Directory.CreateDirectory(LocalImportedModsDirectory);
+        string destDir = Path.Combine(LocalImportedModsDirectory, safeFolder);
+        if (Directory.Exists(destDir))
+            Directory.Delete(destDir, recursive: true);
+
+        Directory.CreateDirectory(destDir);
+        ZipFile.ExtractToDirectory(pmpFilePath, destDir, overwriteFiles: true);
+
+        // Some .pmp archives wrap contents in a single inner subdirectory containing meta.json — flatten it into destDir
+        if (!File.Exists(Path.Combine(destDir, "meta.json")))
+        {
+            var innerDirs = Directory.GetDirectories(destDir);
+            if (innerDirs.Length == 1 && File.Exists(Path.Combine(innerDirs[0], "meta.json")))
+            {
+                string inner = innerDirs[0];
+                foreach (string file in Directory.GetFiles(inner))
+                    File.Move(file, Path.Combine(destDir, Path.GetFileName(file)), overwrite: true);
+                foreach (string dir in Directory.GetDirectories(inner))
+                    Directory.Move(dir, Path.Combine(destDir, Path.GetFileName(dir)));
+                Directory.Delete(inner, recursive: true);
+            }
+        }
+
+        return LoadModFromDirectory(destDir);
+    }
+
+    public static PenumbraModInfo? LoadModFromDirectory(string modDir)
+    {
+        string metaPath = Path.Combine(modDir, "meta.json");
+        if (!File.Exists(metaPath))
+            return null;
+
+        try
+        {
+            using var metaDoc = JsonDocument.Parse(File.ReadAllText(metaPath));
+            var root = metaDoc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return null;
+
+            string folderName = Path.GetFileName(modDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            string name = GetStringProp(root, "Name");
+            if (string.IsNullOrWhiteSpace(name))
+                name = folderName;
+
+            var mod = new PenumbraModInfo
+            {
+                FolderName = folderName,
+                ModDirectory = modDir,
+                Name = name,
+                Author = GetStringProp(root, "Author"),
+                Version = GetStringProp(root, "Version"),
+                Description = GetStringProp(root, "Description")
+            };
+
+            if (root.TryGetProperty("PageNames", out var pageNamesObj) && pageNamesObj.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in pageNamesObj.EnumerateObject())
+                {
+                    if (int.TryParse(prop.Name, out int pageIdx) && prop.Value.ValueKind == JsonValueKind.String)
+                        mod.PageNames[pageIdx] = prop.Value.GetString() ?? $"Page {pageIdx + 1}";
+                }
+            }
+
+            // 1. Modern Penumbra v1.7+ unified meta.json ("Default" + "Groups")
+            if (root.TryGetProperty("Default", out var defObj) && defObj.ValueKind == JsonValueKind.Object)
+            {
+                ParseFilesSwapsAndManips(
+                    defObj, modDir,
+                    mod.DefaultFiles, mod.DefaultFileSwaps,
+                    mod.DefaultAtrManipulations, mod.DefaultShpManipulations,
+                    mod.DefaultEqdpManipulations, mod.DefaultEqpManipulations, mod.DefaultImcManipulations);
+            }
+
+            if (root.TryGetProperty("Groups", out var groupsArr) && groupsArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var gEl in groupsArr.EnumerateArray())
+                {
+                    var grp = ParseGroupElement(gEl, modDir);
+                    if (grp is not null)
+                        mod.Groups.Add(grp);
+                }
+            }
+
+            // 2. Legacy Penumbra FileVersion 3 layout (default_mod.json + group_*.json)
+            string defaultModPath = Path.Combine(modDir, "default_mod.json");
+            if (File.Exists(defaultModPath))
+            {
+                try
+                {
+                    using var defDoc = JsonDocument.Parse(File.ReadAllText(defaultModPath));
+                    ParseFilesSwapsAndManips(
+                        defDoc.RootElement, modDir,
+                        mod.DefaultFiles, mod.DefaultFileSwaps,
+                        mod.DefaultAtrManipulations, mod.DefaultShpManipulations,
+                        mod.DefaultEqdpManipulations, mod.DefaultEqpManipulations, mod.DefaultImcManipulations);
+                }
+                catch { }
+            }
+
+            foreach (string grpFile in Directory.EnumerateFiles(modDir, "group_*.json").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    using var gDoc = JsonDocument.Parse(File.ReadAllText(grpFile));
+                    var grp = ParseGroupElement(gDoc.RootElement, modDir);
+                    if (grp is not null && !mod.Groups.Any(x => string.Equals(x.Name, grp.Name, StringComparison.OrdinalIgnoreCase)))
+                        mod.Groups.Add(grp);
+                }
+                catch { }
+            }
+
+            return mod;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Builds the combined Penumbra VFS + Meta Manipulation state for all currently enabled mods.
+    /// Mods earlier in <paramref name="enabledModOrder"/> (index 0 = top of list) have HIGHER priority
+    /// and override lower mods ONLY on conflicting virtual paths / manipulations while preserving non-conflicting files.
+    /// </summary>
+    public static PenumbraVfsState BuildVfsState(
+        IReadOnlyList<PenumbraModInfo> allMods,
+        IReadOnlyList<string> enabledModOrder,
+        IReadOnlyDictionary<string, Dictionary<string, List<string>>>? selectedOptionsByMod = null)
+    {
+        var vfs = new PenumbraVfsState();
+        if (enabledModOrder.Count == 0)
+            return vfs;
+
+        var modByFolder = new Dictionary<string, PenumbraModInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in allMods)
+            modByFolder.TryAdd(m.FolderName, m);
+
+        // Track which mod currently owns each virtual file path so we can compute exact conflict reports across stacked mods
+        var ownerByVirtualPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        // Apply from lowest priority (bottom of list) to highest priority (index 0 = top) so top mod wins conflicts
+        for (int i = enabledModOrder.Count - 1; i >= 0; i--)
+        {
+            if (!modByFolder.TryGetValue(enabledModOrder[i], out var mod))
+                continue;
+
+            // Resolve this single mod's own internal files/manipulations first (group & option priorities within this mod)
+            var modLocal = ResolveSingleModState(mod, selectedOptionsByMod);
+
+            // Merge this mod onto the stacked VFS, recording any cross-mod file conflicts
+            foreach (var (vPath, diskPath) in modLocal.Files)
+            {
+                if (ownerByVirtualPath.TryGetValue(vPath, out var prevOwner) &&
+                    !prevOwner.Equals(mod.FolderName, StringComparison.OrdinalIgnoreCase))
+                {
+                    RecordConflict(vfs, mod.FolderName, prevOwner);
+                }
+                vfs.Files[vPath] = diskPath;
+                vfs.FileSwaps.Remove(vPath);
+                ownerByVirtualPath[vPath] = mod.FolderName;
+            }
+
+            foreach (var (vPath, targetPath) in modLocal.FileSwaps)
+            {
+                if (ownerByVirtualPath.TryGetValue(vPath, out var prevOwner) &&
+                    !prevOwner.Equals(mod.FolderName, StringComparison.OrdinalIgnoreCase))
+                {
+                    RecordConflict(vfs, mod.FolderName, prevOwner);
+                }
+                vfs.FileSwaps[vPath] = targetPath;
+                vfs.Files.Remove(vPath);
+                ownerByVirtualPath[vPath] = mod.FolderName;
+            }
+
+            foreach (var (k, v) in modLocal.AttributeOverrides)
+                vfs.AttributeOverrides[k] = v;
+            foreach (var (k, v) in modLocal.ShapeOverrides)
+                vfs.ShapeOverrides[k] = v;
+            foreach (var (k, v) in modLocal.EqdpOverrides)
+                vfs.EqdpOverrides[k] = v;
+            foreach (var (k, v) in modLocal.EqpOverrides)
+                vfs.EqpOverrides[k] = v;
+            foreach (var (k, v) in modLocal.ImcOverrides)
+                vfs.ImcOverrides[k] = v;
+        }
+
+        return vfs;
+    }
+
+    private static PenumbraVfsState ResolveSingleModState(
+        PenumbraModInfo mod,
+        IReadOnlyDictionary<string, Dictionary<string, List<string>>>? selectedOptionsByMod)
+    {
+        var vfs = new PenumbraVfsState();
+
+        ApplyEntry(
+            mod.DefaultFiles, mod.DefaultFileSwaps,
+            mod.DefaultAtrManipulations, mod.DefaultShpManipulations,
+            mod.DefaultEqdpManipulations, mod.DefaultEqpManipulations, mod.DefaultImcManipulations,
+            vfs);
+
+        Dictionary<string, List<string>>? modSelection = null;
+        selectedOptionsByMod?.TryGetValue(mod.FolderName, out modSelection);
+
+        foreach (var grp in mod.Groups.OrderBy(g => g.Priority))
+        {
+            if (grp.Options.Count == 0 && grp.ImcSpec is null)
+                continue;
+
+            // Resolve active bitmask / selected option list for this group
+            uint selectedMask = 0u;
+            var activeOptions = new List<PenumbraOptionEntry>();
+
+            if (modSelection is not null && modSelection.TryGetValue(grp.Name, out var chosenNames))
+            {
+                for (int oi = 0; oi < grp.Options.Count; oi++)
+                {
+                    if (chosenNames.Contains(grp.Options[oi].Name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        activeOptions.Add(grp.Options[oi]);
+                        if (oi < 32) selectedMask |= 1u << oi;
+                    }
+                }
+            }
+            else
+            {
+                if (grp.IsMultiSelect)
+                {
+                    selectedMask = grp.DefaultSettings;
+                    for (int bit = 0; bit < grp.Options.Count && bit < 32; bit++)
+                    {
+                        if (((grp.DefaultSettings >> bit) & 1u) != 0)
+                            activeOptions.Add(grp.Options[bit]);
+                    }
+                }
+                else if (grp.Options.Count > 0)
+                {
+                    int defIdx = (int)Math.Min(grp.DefaultSettings, (uint)(grp.Options.Count - 1));
+                    activeOptions.Add(grp.Options[defIdx]);
+                    if (defIdx < 32) selectedMask = 1u << defIdx;
+                }
+            }
+
+            // 1. Official Penumbra "Imc" toggle group: combines DefaultEntry.AttributeMask with checked option masks
+            if (string.Equals(grp.Type, "Imc", StringComparison.OrdinalIgnoreCase) && grp.ImcSpec is { } spec)
+            {
+                ushort combinedMask = spec.DefaultAttributeMask;
+                foreach (var opt in activeOptions)
+                    combinedMask |= opt.ImcAttributeMask;
+
+                int variantKey = spec.AllVariants ? 0 : Math.Max(1, spec.Variant);
+                vfs.ImcOverrides[(spec.PrimaryId, spec.Slot, variantKey)] = new PenumbraImcOverride(
+                    spec.PrimaryId,
+                    spec.Slot,
+                    variantKey,
+                    spec.OnlyAttributes,
+                    spec.DefaultMaterialId,
+                    combinedMask);
+                continue;
+            }
+
+            // 2. Official Penumbra "Combining" group: indexes CombiningData by active option bitmask
+            if (string.Equals(grp.Type, "Combining", StringComparison.OrdinalIgnoreCase) && grp.CombiningData.Count > 0)
+            {
+                int comboIdx = (int)selectedMask;
+                if (comboIdx >= 0 && comboIdx < grp.CombiningData.Count)
+                {
+                    var combo = grp.CombiningData[comboIdx];
+                    ApplyEntry(
+                        combo.Files, combo.FileSwaps,
+                        combo.AtrManipulations, combo.ShpManipulations,
+                        combo.EqdpManipulations, combo.EqpManipulations, combo.ImcManipulations,
+                        vfs);
+                }
+                continue;
+            }
+
+            // 3. Standard "Single" & "Multi" groups (honor per-option Priority ascending so higher priority wins)
+            foreach (var opt in activeOptions.OrderBy(o => o.Priority))
+            {
+                ApplyEntry(
+                    opt.Files, opt.FileSwaps,
+                    opt.AtrManipulations, opt.ShpManipulations,
+                    opt.EqdpManipulations, opt.EqpManipulations, opt.ImcManipulations,
+                    vfs);
+            }
+        }
+
+        return vfs;
+    }
+
+    private static void RecordConflict(PenumbraVfsState vfs, string winnerFolder, string loserFolder)
+    {
+        if (!vfs.ConflictsByMod.TryGetValue(winnerFolder, out var winInfo))
+            vfs.ConflictsByMod[winnerFolder] = winInfo = new PenumbraModConflictInfo();
+        winInfo.FilesWon++;
+        winInfo.ConflictsWithMods.Add(loserFolder);
+
+        if (!vfs.ConflictsByMod.TryGetValue(loserFolder, out var loseInfo))
+            vfs.ConflictsByMod[loserFolder] = loseInfo = new PenumbraModConflictInfo();
+        loseInfo.FilesOverridden++;
+        loseInfo.ConflictsWithMods.Add(winnerFolder);
+    }
+
+    /// <summary>
+    /// Legacy convenience wrapper returning only (Files, FileSwaps).
+    /// </summary>
+    public static (Dictionary<string, string> Files, Dictionary<string, string> FileSwaps) BuildVirtualFileSystem(
+        IReadOnlyList<PenumbraModInfo> allMods,
+        IReadOnlyList<string> enabledModOrder,
+        IReadOnlyDictionary<string, Dictionary<string, List<string>>>? selectedOptionsByMod = null)
+    {
+        var vfs = BuildVfsState(allMods, enabledModOrder, selectedOptionsByMod);
+        return (vfs.Files, vfs.FileSwaps);
+    }
+
+    private static void ApplyEntry(
+        Dictionary<string, string> srcFiles,
+        Dictionary<string, string> srcSwaps,
+        List<PenumbraAtrManipulation> srcAtrs,
+        List<PenumbraShpManipulation> srcShps,
+        List<PenumbraEqdpManipulation> srcEqdps,
+        List<PenumbraEqpManipulation> srcEqps,
+        List<PenumbraImcOverride> srcImcs,
+        PenumbraVfsState vfs)
+    {
+        foreach (var (k, v) in srcFiles)
+        {
+            vfs.Files[k] = v;
+            vfs.FileSwaps.Remove(k);
+        }
+        foreach (var (k, v) in srcSwaps)
+        {
+            vfs.FileSwaps[k] = v;
+            vfs.Files.Remove(k);
+        }
+        foreach (var atr in srcAtrs)
+        {
+            if (!string.IsNullOrWhiteSpace(atr.Attribute))
+                vfs.AttributeOverrides[atr.Attribute] = atr.Entry;
+        }
+        foreach (var shp in srcShps)
+        {
+            if (!string.IsNullOrWhiteSpace(shp.Shape))
+                vfs.ShapeOverrides[shp.Shape] = shp.Entry;
+        }
+        foreach (var eqdp in srcEqdps)
+        {
+            vfs.EqdpOverrides[(eqdp.RaceCode, eqdp.SetId, eqdp.Slot)] = (eqdp.HasMaterial, eqdp.HasModel);
+        }
+        foreach (var eqp in srcEqps)
+        {
+            vfs.EqpOverrides[(eqp.SetId, eqp.Slot)] = eqp.EntryBits;
+        }
+        foreach (var imc in srcImcs)
+        {
+            vfs.ImcOverrides[(imc.SetId, imc.Slot, imc.Variant)] = imc;
+        }
+    }
+
+    private static PenumbraOptionGroup? ParseGroupElement(JsonElement el, string modDir)
+    {
+        if (el.ValueKind != JsonValueKind.Object)
+            return null;
+
+        string name = GetStringProp(el, "Name");
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+
+        string type = GetStringProp(el, "Type");
+        if (string.IsNullOrWhiteSpace(type))
+            type = "Single";
+
+        int priority = el.TryGetProperty("Priority", out var pEl) && pEl.TryGetInt32(out int pr) ? pr : 0;
+        int page = el.TryGetProperty("Page", out var pgEl) && pgEl.TryGetInt32(out int pg) ? pg : 0;
+        uint defSettings = el.TryGetProperty("DefaultSettings", out var dEl) && dEl.TryGetUInt32(out uint ds) ? ds : 0u;
+
+        PenumbraImcGroupSpec? imcSpec = null;
+        if (string.Equals(type, "Imc", StringComparison.OrdinalIgnoreCase))
+        {
+            imcSpec = ParseImcGroupSpec(el);
+        }
+
+        var grp = new PenumbraOptionGroup
+        {
+            Name = name,
+            Description = GetStringProp(el, "Description"),
+            Type = type,
+            Priority = priority,
+            Page = page,
+            DefaultSettings = defSettings,
+            ImcSpec = imcSpec
+        };
+
+        if (el.TryGetProperty("Options", out var optsEl) && optsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var optEl in optsEl.EnumerateArray())
+            {
+                if (optEl.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                int optPrio = optEl.TryGetProperty("Priority", out var opEl) && opEl.TryGetInt32(out int opr) ? opr : 0;
+                ushort optAttrMask = optEl.TryGetProperty("AttributeMask", out var amEl) && amEl.TryGetUInt16(out ushort am) ? am : (ushort)0;
+                var opt = new PenumbraOptionEntry
+                {
+                    Name = GetStringProp(optEl, "Name"),
+                    Description = GetStringProp(optEl, "Description"),
+                    Priority = optPrio,
+                    ImcAttributeMask = optAttrMask
+                };
+                ParseFilesSwapsAndManips(
+                    optEl, modDir,
+                    opt.Files, opt.FileSwaps,
+                    opt.AtrManipulations, opt.ShpManipulations,
+                    opt.EqdpManipulations, opt.EqpManipulations, opt.ImcManipulations);
+                grp.Options.Add(opt);
+            }
+        }
+
+        // Penumbra "Combining" group data array ("OptionData")
+        if (el.TryGetProperty("OptionData", out var comboArr) && comboArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var cEl in comboArr.EnumerateArray())
+            {
+                var combo = new PenumbraOptionEntry();
+                if (cEl.ValueKind == JsonValueKind.Object)
+                {
+                    ParseFilesSwapsAndManips(
+                        cEl, modDir,
+                        combo.Files, combo.FileSwaps,
+                        combo.AtrManipulations, combo.ShpManipulations,
+                        combo.EqdpManipulations, combo.EqpManipulations, combo.ImcManipulations);
+                }
+                grp.CombiningData.Add(combo);
+            }
+        }
+
+        return grp;
+    }
+
+    private static PenumbraImcGroupSpec? ParseImcGroupSpec(JsonElement grpEl)
+    {
+        if (!grpEl.TryGetProperty("Identifier", out var idEl) || idEl.ValueKind != JsonValueKind.Object)
+            return null;
+
+        string objType = GetStringProp(idEl, "ObjectType");
+        if (!string.IsNullOrEmpty(objType) && !string.Equals(objType, "Equipment", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        if (!idEl.TryGetProperty("PrimaryId", out var pidEl) || !pidEl.TryGetUInt16(out ushort primaryId))
+            return null;
+
+        string slotStr = GetStringProp(idEl, "EquipSlot");
+        if (!TryMapPenumbraSlot(slotStr, out EquipmentSlot slot))
+            return null;
+
+        int variant = idEl.TryGetProperty("Variant", out var vEl) && vEl.TryGetInt32(out int v) ? v : 1;
+        bool allVariants = grpEl.TryGetProperty("AllVariants", out var avEl) && avEl.ValueKind == JsonValueKind.True;
+        bool onlyAttrs = grpEl.TryGetProperty("OnlyAttributes", out var oaEl) && oaEl.ValueKind == JsonValueKind.True;
+
+        int defMatId = 1;
+        ushort defAttrMask = 0x03FF;
+        if (grpEl.TryGetProperty("DefaultEntry", out var defEl) && defEl.ValueKind == JsonValueKind.Object)
+        {
+            if (defEl.TryGetProperty("MaterialId", out var mEl) && mEl.TryGetInt32(out int mid) && mid > 0)
+                defMatId = mid;
+            if (defEl.TryGetProperty("AttributeMask", out var amEl) && amEl.TryGetUInt16(out ushort am))
+                defAttrMask = am;
+        }
+
+        return new PenumbraImcGroupSpec
+        {
+            PrimaryId = primaryId,
+            Slot = slot,
+            Variant = variant,
+            AllVariants = allVariants,
+            OnlyAttributes = onlyAttrs,
+            DefaultMaterialId = defMatId,
+            DefaultAttributeMask = defAttrMask
+        };
+    }
+
+    private static void ParseFilesSwapsAndManips(
+        JsonElement container,
+        string modDir,
+        Dictionary<string, string> filesOut,
+        Dictionary<string, string> swapsOut,
+        List<PenumbraAtrManipulation> atrOut,
+        List<PenumbraShpManipulation> shpOut,
+        List<PenumbraEqdpManipulation> eqdpOut,
+        List<PenumbraEqpManipulation> eqpOut,
+        List<PenumbraImcOverride> imcOut)
+    {
+        if (container.TryGetProperty("Files", out var filesObj) && filesObj.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in filesObj.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.String)
+                    continue;
+
+                string relPath = prop.Value.GetString() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(relPath))
+                    continue;
+
+                string absPath = Path.IsPathRooted(relPath)
+                    ? relPath
+                    : Path.GetFullPath(Path.Combine(modDir, relPath.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar)));
+
+                if (File.Exists(absPath))
+                    filesOut[GameDataService.NormalizeGamePath(prop.Name)] = absPath;
+            }
+        }
+
+        if (container.TryGetProperty("FileSwaps", out var swapsObj) && swapsObj.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in swapsObj.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.String)
+                    continue;
+
+                string target = prop.Value.GetString() ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(target))
+                    swapsOut[GameDataService.NormalizeGamePath(prop.Name)] = GameDataService.NormalizeGamePath(target);
+            }
+        }
+
+        if (container.TryGetProperty("Manipulations", out var manipsArr) && manipsArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var mEl in manipsArr.EnumerateArray())
+            {
+                if (mEl.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                string mType = GetStringProp(mEl, "Type");
+                if (!mEl.TryGetProperty("Manipulation", out var payload) || payload.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                if (string.Equals(mType, "Atr", StringComparison.OrdinalIgnoreCase))
+                {
+                    string attr = GetStringProp(payload, "Attribute");
+                    if (!string.IsNullOrWhiteSpace(attr) && payload.TryGetProperty("Entry", out var entryEl) &&
+                        (entryEl.ValueKind == JsonValueKind.True || entryEl.ValueKind == JsonValueKind.False))
+                    {
+                        atrOut.Add(new PenumbraAtrManipulation(attr.Trim(), entryEl.GetBoolean()));
+                    }
+                }
+                else if (string.Equals(mType, "Shp", StringComparison.OrdinalIgnoreCase))
+                {
+                    string shape = GetStringProp(payload, "Shape");
+                    if (!string.IsNullOrWhiteSpace(shape) && payload.TryGetProperty("Entry", out var entryEl) &&
+                        (entryEl.ValueKind == JsonValueKind.True || entryEl.ValueKind == JsonValueKind.False))
+                    {
+                        shpOut.Add(new PenumbraShpManipulation(shape.Trim(), entryEl.GetBoolean()));
+                    }
+                }
+                else if (string.Equals(mType, "Eqdp", StringComparison.OrdinalIgnoreCase))
+                {
+                    string raceStr = GetStringProp(payload, "Race");
+                    string genderStr = GetStringProp(payload, "Gender");
+                    string slotStr = GetStringProp(payload, "Slot");
+                    if (payload.TryGetProperty("SetId", out var setEl) && setEl.TryGetInt32(out int setId) &&
+                        payload.TryGetProperty("Entry", out var entryEl) && entryEl.TryGetInt32(out int entryBits) &&
+                        TryMapPenumbraRaceCode(raceStr, genderStr, out int raceCode) &&
+                        TryMapPenumbraSlot(slotStr, out EquipmentSlot slot))
+                    {
+                        bool hasMat = (entryBits & 0x01) != 0;
+                        bool hasMdl = (entryBits & 0x02) != 0;
+                        eqdpOut.Add(new PenumbraEqdpManipulation(raceCode, (ushort)setId, slot, hasMat, hasMdl));
+                    }
+                }
+                else if (string.Equals(mType, "Eqp", StringComparison.OrdinalIgnoreCase))
+                {
+                    string slotStr = GetStringProp(payload, "Slot");
+                    if (payload.TryGetProperty("SetId", out var setEl) && setEl.TryGetInt32(out int setId) &&
+                        payload.TryGetProperty("Entry", out var entryEl) && entryEl.TryGetUInt64(out ulong entryBits) &&
+                        TryMapPenumbraSlot(slotStr, out EquipmentSlot slot))
+                    {
+                        eqpOut.Add(new PenumbraEqpManipulation((ushort)setId, slot, entryBits));
+                    }
+                }
+                else if (string.Equals(mType, "Imc", StringComparison.OrdinalIgnoreCase))
+                {
+                    string objType = GetStringProp(payload, "ObjectType");
+                    string slotStr = GetStringProp(payload, "EquipSlot");
+                    if ((string.IsNullOrEmpty(objType) || string.Equals(objType, "Equipment", StringComparison.OrdinalIgnoreCase)) &&
+                        payload.TryGetProperty("PrimaryId", out var pidEl) && pidEl.TryGetUInt16(out ushort pid) &&
+                        TryMapPenumbraSlot(slotStr, out EquipmentSlot slot) &&
+                        payload.TryGetProperty("Entry", out var imcEntry) && imcEntry.ValueKind == JsonValueKind.Object)
+                    {
+                        int variant = payload.TryGetProperty("Variant", out var vEl) && vEl.TryGetInt32(out int v) ? v : 1;
+                        int matId = imcEntry.TryGetProperty("MaterialId", out var mIdEl) && mIdEl.TryGetInt32(out int mid) ? mid : 1;
+                        ushort attrMask = imcEntry.TryGetProperty("AttributeMask", out var amEl) && amEl.TryGetUInt16(out ushort am) ? am : (ushort)0x03FF;
+                        imcOut.Add(new PenumbraImcOverride(pid, slot, variant, OnlyAttributes: false, matId, attrMask));
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool TryMapPenumbraRaceCode(string race, string gender, out int raceCode)
+    {
+        bool female = string.Equals(gender, "Female", StringComparison.OrdinalIgnoreCase);
+        raceCode = race.Trim().ToLowerInvariant() switch
+        {
+            "midlander" => female ? 201 : 101,
+            "highlander" => female ? 401 : 301,
+            "elezen" => female ? 601 : 501,
+            "miqote" => female ? 801 : 701,
+            "roegadyn" => female ? 1001 : 901,
+            "lalafell" => female ? 1201 : 1101,
+            "aura" => female ? 1401 : 1301,
+            "hrothgar" => female ? 1601 : 1501,
+            "viera" => female ? 1801 : 1701,
+            _ => 0
+        };
+        return raceCode != 0;
+    }
+
+    private static bool TryMapPenumbraSlot(string slot, out EquipmentSlot eqSlot)
+    {
+        switch (slot.Trim().ToLowerInvariant())
+        {
+            case "head": eqSlot = EquipmentSlot.Head; return true;
+            case "body": eqSlot = EquipmentSlot.Body; return true;
+            case "hands": eqSlot = EquipmentSlot.Hands; return true;
+            case "legs": eqSlot = EquipmentSlot.Legs; return true;
+            case "feet": eqSlot = EquipmentSlot.Feet; return true;
+            default: eqSlot = default; return false;
+        }
+    }
+
+    private static string GetStringProp(JsonElement obj, string propName)
+        => obj.TryGetProperty(propName, out var el) && el.ValueKind == JsonValueKind.String
+            ? el.GetString() ?? string.Empty
+            : string.Empty;
+}

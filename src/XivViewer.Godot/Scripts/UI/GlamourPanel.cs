@@ -24,6 +24,12 @@ public sealed partial class GlamourPanel : VBoxContainer
     private Label _summaryLabel = null!;
     private Button? _visorBtn;
 
+    // Dawntrail 7.0+ Facewear (Glasses) slot widgets
+    private TextureRect _facewearIcon = null!;
+    private Label _facewearNameLabel = null!;
+    private Button _facewearClearBtn = null!;
+    private bool _pickerIsFacewear;
+
     // Inline Item Search Drawer
     private PanelContainer _itemPickerPanel = null!;
     private Label _itemPickerTitle = null!;
@@ -71,6 +77,12 @@ public sealed partial class GlamourPanel : VBoxContainer
         RefreshAllSlotCards();
     }
 
+    public void RefreshFromState()
+    {
+        UpdateSummaryLabel();
+        RefreshAllSlotCards();
+    }
+
     /// <summary>
     /// Called when the character's Race or Gender changes: automatically unequips any item
     /// locked to another race/gender in FFXIV and refreshes the compatible item list.
@@ -104,7 +116,8 @@ public sealed partial class GlamourPanel : VBoxContainer
         if (_equipment is null) return;
         int compatItems = Enum.GetValues<EquipmentSlot>().Sum(s => _equipment.GetCompatibleItemCount(s, _state.Clan, _state.Gender));
         int totalDyes = Math.Max(0, _equipment.GetAllDyes().Count - 1);
-        _summaryLabel.Text = $"{compatItems:N0} itens compatíveis • {totalDyes} tinturas oficiais";
+        int fwCount = _equipment.GetFacewearCount();
+        _summaryLabel.Text = $"{compatItems:N0} itens • {fwCount} óculos (Facewear) • {totalDyes} tinturas";
     }
 
     private void BuildUI()
@@ -127,6 +140,7 @@ public sealed partial class GlamourPanel : VBoxContainer
                 eq.Dye2Id = 0;
             }
             _state.VisorOpen = false;
+            _state.Facewear = null;
             _itemPickerPanel.Visible = false;
             _dyePickerPanel.Visible = false;
             RefreshAllSlotCards();
@@ -136,10 +150,12 @@ public sealed partial class GlamourPanel : VBoxContainer
 
         AddChild(new HSeparator());
 
-        // 5 Slot Cards
+        // 5 Slot Cards + Dawntrail Facewear (Glasses) right after Head
         foreach (EquipmentSlot slot in Enum.GetValues<EquipmentSlot>())
         {
             AddChild(BuildSlotCard(slot));
+            if (slot == EquipmentSlot.Head)
+                AddChild(BuildFacewearCard());
         }
 
         // === ITEM SEARCH DRAWER ===
@@ -376,6 +392,100 @@ public sealed partial class GlamourPanel : VBoxContainer
         return card;
     }
 
+    private Control BuildFacewearCard()
+    {
+        var card = new PanelContainer();
+        card.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.12f, 0.14f, 0.20f),
+            BorderColor = XivTheme.GoldBorderSoft,
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 5,
+            CornerRadiusTopRight = 5,
+            CornerRadiusBottomLeft = 5,
+            CornerRadiusBottomRight = 5,
+            ContentMarginLeft = 8,
+            ContentMarginRight = 8,
+            ContentMarginTop = 7,
+            ContentMarginBottom = 7
+        });
+
+        var topRow = new HBoxContainer();
+        topRow.AddThemeConstantOverride("separation", 8);
+        card.AddChild(topRow);
+
+        var iconFrame = new PanelContainer { CustomMinimumSize = new Vector2(40, 40) };
+        iconFrame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.08f, 0.09f, 0.12f),
+            CornerRadiusTopLeft = 4,
+            CornerRadiusTopRight = 4,
+            CornerRadiusBottomLeft = 4,
+            CornerRadiusBottomRight = 4,
+            ContentMarginLeft = 2,
+            ContentMarginRight = 2,
+            ContentMarginTop = 2,
+            ContentMarginBottom = 2
+        });
+        topRow.AddChild(iconFrame);
+
+        _facewearIcon = new TextureRect
+        {
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            CustomMinimumSize = new Vector2(36, 36)
+        };
+        iconFrame.AddChild(_facewearIcon);
+
+        var textCol = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        textCol.AddThemeConstantOverride("separation", 1);
+        var slotLabel = new Label
+        {
+            Text = "Óculos / Facewear (Dawntrail)",
+            Modulate = XivTheme.TextGold
+        };
+        slotLabel.AddThemeFontSizeOverride("font_size", 11);
+        _facewearNameLabel = new Label
+        {
+            Text = "Sem óculos",
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            ClipText = true
+        };
+        _facewearNameLabel.AddThemeFontSizeOverride("font_size", 12);
+        textCol.AddChild(slotLabel);
+        textCol.AddChild(_facewearNameLabel);
+        topRow.AddChild(textCol);
+
+        var pickBtn = new Button { Text = "Trocar", CustomMinimumSize = new Vector2(62, 0) };
+        pickBtn.Pressed += OpenFacewearPicker;
+        topRow.AddChild(pickBtn);
+
+        _facewearClearBtn = new Button { Text = "✕", CustomMinimumSize = new Vector2(28, 0), TooltipText = "Remover óculos" };
+        _facewearClearBtn.Pressed += () =>
+        {
+            _state.Facewear = null;
+            RefreshFacewearCard();
+            GlamourChanged?.Invoke();
+        };
+        topRow.AddChild(_facewearClearBtn);
+
+        return card;
+    }
+
+    private void OpenFacewearPicker()
+    {
+        _pickerIsFacewear = true;
+        _dyePickerPanel.Visible = false;
+        _itemPickerPanel.Visible = true;
+        _itemPickerTitle.Text = "Escolher Óculos / Facewear";
+        _onlyCompatibleCheck.Visible = false;
+        RefreshItemSearchResults();
+        _itemSearchEdit.GrabFocus();
+    }
+
     private static (Panel Swatch, Button Btn) MakeDyeButton(string label, Action onClick)
     {
         var swatch = new Panel { CustomMinimumSize = new Vector2(20, 22) };
@@ -394,9 +504,11 @@ public sealed partial class GlamourPanel : VBoxContainer
 
     private void OpenItemPicker(EquipmentSlot slot)
     {
+        _pickerIsFacewear = false;
         _activePickerSlot = slot;
         _dyePickerPanel.Visible = false;
         _itemPickerPanel.Visible = true;
+        _onlyCompatibleCheck.Visible = true;
         _itemPickerTitle.Text = $"Escolher {slot.ToDisplayNamePt()}";
         RefreshItemSearchResults();
         _itemSearchEdit.GrabFocus();
@@ -408,6 +520,49 @@ public sealed partial class GlamourPanel : VBoxContainer
 
         foreach (Node child in _itemResultsBox.GetChildren())
             child.QueueFree();
+
+        if (_pickerIsFacewear)
+        {
+            var fwResults = _equipment.SearchFacewear(_itemSearchEdit.Text, maxResults: 60);
+            if (fwResults.Count == 0)
+            {
+                _itemResultsBox.AddChild(new Label
+                {
+                    Text = "Nenhum Facewear encontrado.",
+                    Modulate = new Color(0.7f, 0.72f, 0.78f)
+                });
+                return;
+            }
+
+            foreach (var fw in fwResults)
+            {
+                var capturedFw = fw;
+                var btn = new Button
+                {
+                    Alignment = HorizontalAlignment.Left,
+                    CustomMinimumSize = new Vector2(0, 38),
+                    ClipText = true,
+                    TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+                    ExpandIcon = true,
+                    Text = capturedFw.Name,
+                    TooltipText = $"{capturedFw.Name} (ID #{capturedFw.GlassesId} • Modelo e{capturedFw.ModelId:D4} v{capturedFw.VariantId})"
+                };
+                btn.AddThemeFontSizeOverride("font_size", 12);
+                var iconTex = GetOrLoadIcon(capturedFw.IconId);
+                if (iconTex is not null)
+                    btn.Icon = iconTex;
+
+                btn.Pressed += () =>
+                {
+                    _state.Facewear = capturedFw;
+                    RefreshFacewearCard();
+                    _itemPickerPanel.Visible = false;
+                    GlamourChanged?.Invoke();
+                };
+                _itemResultsBox.AddChild(btn);
+            }
+            return;
+        }
 
         var results = _equipment.SearchItems(
             _activePickerSlot,
@@ -560,6 +715,24 @@ public sealed partial class GlamourPanel : VBoxContainer
     {
         foreach (EquipmentSlot slot in Enum.GetValues<EquipmentSlot>())
             RefreshSlotCard(slot);
+        RefreshFacewearCard();
+    }
+
+    private void RefreshFacewearCard()
+    {
+        if (_facewearNameLabel is null) return;
+        if (_state.Facewear is { } fw)
+        {
+            _facewearNameLabel.Text = fw.Name;
+            _facewearIcon.Texture = GetOrLoadIcon(fw.IconId);
+            _facewearClearBtn.Disabled = false;
+        }
+        else
+        {
+            _facewearNameLabel.Text = "Sem óculos (Facewear)";
+            _facewearIcon.Texture = null;
+            _facewearClearBtn.Disabled = true;
+        }
     }
 
     private void RefreshSlotCard(EquipmentSlot slot)

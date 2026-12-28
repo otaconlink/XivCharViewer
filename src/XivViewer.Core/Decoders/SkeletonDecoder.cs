@@ -22,6 +22,14 @@ public sealed class SkeletonDecoder
         _data = data;
     }
 
+    public void ClearCaches()
+    {
+        _baseCache.Clear();
+        _faceCache.Clear();
+        _combinedCache.Clear();
+        _extraCache.Clear();
+    }
+
     public XivSkeleton? GetBaseSkeleton(int raceCode)
     {
         if (_baseCache.TryGetValue(raceCode, out var cached))

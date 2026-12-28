@@ -233,4 +233,214 @@ var skelWithVisor = skelDec.GetCombinedSkeleton(801, 1, extraSkel397);
 Assert(skelWithVisor is not null && skelWithVisor.FindBone("j_ex_met_va") >= 0 && skelWithVisor.FindBone("j_ex_met_vb") >= 0,
     $"Merged skeleton includes extra visor hinge bones j_ex_met_va & j_ex_met_vb ({skelWithVisor?.Bones.Count} bones)");
 
+// 11. Phase 6: Dawntrail Facewear (Glasses), Official .dat Export Round-Trip, Glamourer Base64/JSON, and Penumbra VFS
+Assert(equipment.GetFacewearCount() > 500, $"Dawntrail Facewear catalog loaded ({equipment.GetFacewearCount()} glasses)");
+var ovalGlasses = equipment.GetFacewearById(1);
+Assert(ovalGlasses is not null && ovalGlasses.ModelId == 5501 && ovalGlasses.VariantId == 1,
+    $"Facewear #1 decoded: {ovalGlasses?.Name} (e{ovalGlasses?.ModelId:D4} v{ovalGlasses?.VariantId})");
+
+var fwState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, FaceId = 1, HairId = 103, TailOrEarId = 1, Facewear = ovalGlasses };
+var fwParts = modelDec.DecodeCharacter(fwState, equipment);
+Assert(fwParts.Any(p => p.PartSlot == "Gear_Facewear"), "Facewear decodes cleanly into 3D Gear_Facewear part");
+
+// 11b. Official FFXIV .dat Preset Export -> Re-Import Round-Trip
+string tmpExportDat = Path.Combine(Path.GetTempPath(), "FFXIV_CHARA_40.dat");
+var exportState = new CharacterState
+{
+    Clan = XivClan.SeekerOfTheSun,
+    Gender = XivGender.Female,
+    FaceId = 3,
+    HairId = 119,
+    Height = 35,
+    BustSize = 72,
+    TailOrEarLength = 60,
+    TailOrEarId = 2,
+    EyeShape = 2,
+    IrisSize = 1,
+    Jaw = 2,
+    Mouth = 2,
+    Eyebrows = 2,
+    Nose = 1,
+    FacialFeatureMask = 0b0010101,
+    EnableHairHighlights = true,
+    SkinColorIndex = 120,
+    HairColorIndex = 80,
+    HairHighlightColorIndex = 45,
+    EyeColorIndex = 60,
+    EnableOddEyes = true,
+    EyeRightColorIndex = 90,
+    LipMode = 2,
+    LipColorIndex = 33,
+    FacePaintId = 4,
+    FlipFacePaint = true,
+    FacePaintMode = 1,
+    FacePaintColorIndex = 20,
+    Facewear = ovalGlasses,
+    VisorOpen = true
+};
+try
+{
+    CharacterPresetService.SavePresetFile(tmpExportDat, exportState, catalog, "RoundTrip Test");
+    var reimported = CharacterPresetService.LoadPresetFile(tmpExportDat);
+    Assert(reimported is not null && reimported.Comment == "RoundTrip Test" && reimported.SlotNumber == 40,
+        $"Exported 212-byte FFXIV .dat preset parsed cleanly ({reimported?.DisplayTitle})");
+    var rtState = new CharacterState();
+    CharacterPresetService.ApplyToState(reimported!, rtState, catalog, palettes);
+    Assert(rtState.Clan == exportState.Clan && rtState.Height == 35 && rtState.BustSize == 72 &&
+           rtState.HairId == 119 && rtState.EnableOddEyes && rtState.LipMode == 2 && rtState.FlipFacePaint &&
+           rtState.FacialFeatureMask == 0b0010101,
+        "Exported .dat preset round-trips all CustomizeData fields accurately");
+}
+finally
+{
+    if (File.Exists(tmpExportDat)) File.Delete(tmpExportDat);
+}
+
+// 11c. Glamourer Base64 v6 Export -> Import Round-Trip (with Equipment, Dyes, Facewear & /visor)
+exportState.Equipment[EquipmentSlot.Head] = new EquippedSlotState
+{
+    Item = equipment.SearchItems(EquipmentSlot.Head, "Alexandrian Visor of Fending", 1, onlyCompatible: false).FirstOrDefault(),
+    Dye1Id = 1,
+    Dye2Id = 2
+};
+string glamBase64 = GlamourerService.ExportBase64Design(exportState, catalog, "Glamourer RoundTrip");
+var parsedGlam = GlamourerService.ParseBase64OrJson(glamBase64);
+Assert(parsedGlam is not null && parsedGlam.HasCustomize && parsedGlam.GlassesId == 1 && parsedGlam.VisorToggled == true,
+    $"Glamourer v6 Base64 exported ({glamBase64.Length} chars) & re-parsed cleanly");
+var glamApplied = new CharacterState();
+GlamourerService.ApplyToState(parsedGlam!, glamApplied, catalog, palettes, equipment);
+Assert(glamApplied.Facewear?.GlassesId == 1 && glamApplied.VisorOpen && glamApplied.Height == 35 &&
+       glamApplied.Equipment[EquipmentSlot.Head].Dye1Id == 1 && glamApplied.Equipment[EquipmentSlot.Head].Dye2Id == 2,
+    "Glamourer Base64 design applied Customize + Equipment + 2 Dyes + Facewear + /visor");
+
+// 11d. Penumbra Mod Loader & VFS Override Round-Trip (mock mod directory in temp)
+string tmpModRoot = Path.Combine(Path.GetTempPath(), $"XivPenumbraTest_{Guid.NewGuid():N}");
+string tmpModDir = Path.Combine(tmpModRoot, "SampleMod");
+try
+{
+    Directory.CreateDirectory(tmpModDir);
+    string dummyFile = Path.Combine(tmpModDir, "override_test.bin");
+    File.WriteAllBytes(dummyFile, [0xDE, 0xAD, 0xBE, 0xEF]);
+    File.WriteAllText(Path.Combine(tmpModDir, "meta.json"),
+        """
+        {
+          "FileVersion": 4,
+          "Name": "Sample Test Mod",
+          "Author": "Tester",
+          "Version": "1.0",
+          "PageNames": { "0": "Main" },
+          "Default": {
+            "Files": { "chara/equipment/e9999/test.bin": "override_test.bin" },
+            "Manipulations": [
+              { "Type": "Atr", "Manipulation": { "Attribute": "atrx_test_hide", "Entry": false } },
+              { "Type": "Eqdp", "Manipulation": { "Gender": "Female", "Race": "Miqote", "SetId": 1, "Slot": "Body", "Entry": 0 } }
+            ]
+          }
+        }
+        """);
+
+    var scanned = PenumbraModService.ScanMods(tmpModRoot);
+    Assert(scanned.Any(m => m.Name == "Sample Test Mod" && m.DefaultFiles.Count == 1),
+        $"Penumbra mod scanner loaded v1.7 meta.json ({scanned.Count} mod(s))");
+
+    var vfs = PenumbraModService.BuildVfsState(scanned, ["SampleMod"]);
+    game.SetModOverrides(vfs);
+    Assert(game.FileExists("chara/equipment/e9999/test.bin") && game.ActiveModFileCount == 1,
+        "Penumbra VFS overlay redirects virtual SqPack path to local mod file");
+    Assert(vfs.AttributeOverrides.TryGetValue("atrx_test_hide", out bool atrVis) && !atrVis,
+        "Penumbra Atr manipulation parsed and applied to VFS state");
+    string? eqdpFallback = PathResolver.ResolveEquipmentModelPath(game, 801, 1, EquipmentSlot.Body);
+    Assert(eqdpFallback is not null && eqdpFallback.Contains("c0201e0001_top.mdl", StringComparison.OrdinalIgnoreCase),
+        $"Penumbra Eqdp manipulation forces racial fallback ({eqdpFallback})");
+    string? bodyMatFallback = PathResolver.ResolveMaterialPath(game, "chara/equipment/e0000/model/c0201e0000_top.mdl", "/mt_c0101b0001_a.mtrl", 1, targetRaceCode: 801, targetBodyId: 1);
+    Assert(bodyMatFallback is not null && bodyMatFallback.Contains("c0201/obj/body/b0001", StringComparison.OrdinalIgnoreCase),
+        $"Body material c0101 placeholder remaps cleanly to c0201 for Miqo'te F ({bodyMatFallback})");
+    string? biboFallback = PathResolver.ResolveMaterialPath(game, "chara/equipment/e0317/model/c0201e0317_top.mdl", "/mt_c0201b0001_bibo.mtrl", 1, targetRaceCode: 801, targetBodyId: 1);
+    Assert(biboFallback is not null && biboFallback.Contains("mt_c0201b0001_a.mtrl", StringComparison.OrdinalIgnoreCase),
+        $"Missing _bibo.mtrl falls back gracefully to vanilla skin ({Path.GetFileName(biboFallback)})");
+
+    // Test stacked mods priority + conflict resolution + Imc toggle group + Eqp manipulation + IVCS/YaS bone mapping
+    string tmpModDir2 = Path.Combine(tmpModRoot, "HigherPrioMod");
+    Directory.CreateDirectory(tmpModDir2);
+    string dummyFile2 = Path.Combine(tmpModDir2, "override_win.bin");
+    File.WriteAllBytes(dummyFile2, [0xCA, 0xFE, 0xBA, 0xBE]);
+    File.WriteAllText(Path.Combine(tmpModDir2, "meta.json"),
+        """
+        {
+          "FileVersion": 4,
+          "Name": "Higher Prio Mod",
+          "Default": {
+            "Files": { "chara/equipment/e9999/test.bin": "override_win.bin" },
+            "Manipulations": [
+              { "Type": "Eqp", "Manipulation": { "SetId": 317, "Slot": "Body", "Entry": 15875 } }
+            ]
+          },
+          "Groups": [
+            {
+              "Name": "Toggles",
+              "Type": "Imc",
+              "DefaultSettings": 1,
+              "Identifier": { "ObjectType": "Equipment", "PrimaryId": 317, "Variant": 1, "EquipSlot": "Body" },
+              "DefaultEntry": { "MaterialId": 1, "AttributeMask": 992 },
+              "Options": [
+                { "Name": "Skirt", "AttributeMask": 1 },
+                { "Name": "Belt", "AttributeMask": 2 }
+              ]
+            }
+          ]
+        }
+        """);
+    var scanned2 = PenumbraModService.ScanMods(tmpModRoot);
+    var stackedVfs = PenumbraModService.BuildVfsState(scanned2, ["HigherPrioMod", "SampleMod"]);
+    Assert(stackedVfs.Files["chara/equipment/e9999/test.bin"].EndsWith("override_win.bin", StringComparison.OrdinalIgnoreCase) &&
+           stackedVfs.ConflictsByMod["HigherPrioMod"].FilesWon == 1 &&
+           stackedVfs.ConflictsByMod["SampleMod"].FilesOverridden == 1,
+        "Stacked Penumbra mods let higher-priority mod win conflicting files & report conflicts");
+    game.SetModOverrides(stackedVfs);
+    var (_, imcOverrideMask) = equipment.ResolveVariantInfo(317, EquipmentSlot.Body, 1);
+    Assert(imcOverrideMask == (ushort)(992 | 1),
+        $"Penumbra Imc toggle group computes exact AttributeMask (0x{imcOverrideMask:X4})");
+    var swimsuitItem = equipment.GetItemsByModel(317, EquipmentSlot.Body).FirstOrDefault();
+    var eqpTestState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female };
+    eqpTestState.Equipment[EquipmentSlot.Body] = new EquippedSlotState { Item = swimsuitItem };
+    Assert(eqpService.DoesBodyHideLegs(eqpTestState),
+        "Penumbra Eqp manipulation (BodyShowLeg=0) hides Legs cleanly under full-body outfits");
+    Assert(PbdDeformer.ResolveExtraBoneParent("iv_shiri_l") == "j_kosi" &&
+           PbdDeformer.ResolveExtraBoneParent("iv_c_mune_l") == "j_mune_l" &&
+           PbdDeformer.ResolveExtraBoneParent("ya_daitai_phys_r") == "j_asi_a_r",
+        "PbdDeformer maps IVCS/YaS custom bones (iv_shiri_l, iv_c_mune_l, ya_daitai_phys_r) to vanilla parents");
+
+    game.ClearModOverrides();
+    Assert(!game.FileExists("chara/equipment/e9999/test.bin") && game.ActiveModManipulationCount == 0,
+        "Clearing Penumbra VFS restores vanilla state & clears manipulations");
+}
+finally
+{
+    if (Directory.Exists(tmpModRoot)) Directory.Delete(tmpModRoot, recursive: true);
+}
+
+// 12. Regression checks: Emperor's New set keeps arms & knees intact; Tail & Viera ear bone names valid
+var empState = new CharacterState { Clan = XivClan.Xaela, Gender = XivGender.Female, FaceId = 1, HairId = 1, TailOrEarId = 1 };
+empState.Equipment[EquipmentSlot.Body] = new EquippedSlotState { Item = equipment.SearchItems(EquipmentSlot.Body, "The Emperor's New Robe", 1, onlyCompatible: false).FirstOrDefault() };
+empState.Equipment[EquipmentSlot.Hands] = new EquippedSlotState { Item = equipment.SearchItems(EquipmentSlot.Hands, "The Emperor's New Gloves", 1, onlyCompatible: false).FirstOrDefault() };
+empState.Equipment[EquipmentSlot.Legs] = new EquippedSlotState { Item = equipment.SearchItems(EquipmentSlot.Legs, "The Emperor's New Breeches", 1, onlyCompatible: false).FirstOrDefault() };
+empState.Equipment[EquipmentSlot.Feet] = new EquippedSlotState { Item = equipment.SearchItems(EquipmentSlot.Feet, "The Emperor's New Boots", 1, onlyCompatible: false).FirstOrDefault() };
+var empBodyHidden = eqpService.GetHiddenAttributesForBody(empState, tailVisible: true);
+var empLegsHidden = eqpService.GetHiddenAttributesForLegs(empState, tailVisible: true);
+Assert(!empBodyHidden.Contains("atr_ude") && !empBodyHidden.Contains("atr_hij"),
+    "Emperor's New Gloves (0x73) does not hide forearms or elbows");
+Assert(!empLegsHidden.Contains("atr_sne") && !empLegsHidden.Contains("atr_hiz"),
+    "Emperor's New Boots (0x03) does not hide shins or knees");
+
+var auraSkel = skelDec.GetCombinedSkeleton(1401, 1)!;
+var vieraSkel = skelDec.GetCombinedSkeleton(1801, 1)!;
+int auraSippoB = auraSkel.FindBone("n_sippo_b");
+int miqoSippoB = skel.FindBone("n_sippo_b");
+Assert(auraSippoB >= 0 && miqoSippoB >= 0 && auraSkel.Bones[auraSippoB].LocalPos.X > 0.1f && skel.Bones[miqoSippoB].LocalPos.X > 0.1f,
+    "Au Ra & Miqo'te skeletons expose +X tail length segment bones n_sippo_b..e");
+int vieraZeraBL = vieraSkel.FindBone("j_zera_b_l");
+int vieraZeraBR = vieraSkel.FindBone("j_zera_b_r");
+Assert(vieraZeraBL >= 0 && vieraZeraBR >= 0 && vieraSkel.Bones[vieraZeraBL].LocalPos.X > 0.1f,
+    "Viera skeleton exposes +X ear length segment bones j_zera_b_l & j_zera_b_r");
+
 Console.WriteLine($"\nALL {passed} CHECKS PASSED!");

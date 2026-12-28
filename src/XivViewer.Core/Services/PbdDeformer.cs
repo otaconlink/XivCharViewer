@@ -258,39 +258,100 @@ public sealed class PbdDeformer
         if (string.IsNullOrEmpty(boneName))
             return null;
 
+        bool isLeft = boneName.EndsWith("_l", StringComparison.OrdinalIgnoreCase) ||
+                      boneName.Contains("_l_", StringComparison.OrdinalIgnoreCase);
+        bool isRight = boneName.EndsWith("_r", StringComparison.OrdinalIgnoreCase) ||
+                       boneName.Contains("_r_", StringComparison.OrdinalIgnoreCase);
+
         if (boneName.StartsWith("j_ex_met", StringComparison.Ordinal) ||
             boneName.StartsWith("n_met", StringComparison.Ordinal) ||
             boneName.StartsWith("n_ear", StringComparison.Ordinal) ||
             boneName.StartsWith("j_f_", StringComparison.Ordinal) ||
             boneName.StartsWith("j_ex_h", StringComparison.Ordinal) ||
-            boneName.Contains("kami", StringComparison.Ordinal) ||
-            boneName.Contains("mimi", StringComparison.Ordinal))
+            boneName.Contains("kami", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("mimi", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("kao", StringComparison.OrdinalIgnoreCase))
             return "j_kao";
 
-        if (boneName.StartsWith("j_ex_top", StringComparison.Ordinal))
+        if (boneName.Contains("kubi", StringComparison.OrdinalIgnoreCase))
+            return "j_kubi";
+
+        // Community custom skeleton bones (IVCS / YaS / YaB / Bibo+ / TBSE): map to exact vanilla anatomical parent
+        if (boneName.Contains("mune", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("chichi", StringComparison.OrdinalIgnoreCase))
         {
-            if (boneName.Contains("sako_l", StringComparison.Ordinal)) return "j_sako_l";
-            if (boneName.Contains("sako_r", StringComparison.Ordinal)) return "j_sako_r";
+            if (isLeft) return "j_mune_l";
+            if (isRight) return "j_mune_r";
             return "j_sebo_c";
         }
 
-        if (boneName.StartsWith("j_ex_dwn", StringComparison.Ordinal) ||
-            boneName.Contains("sippo", StringComparison.Ordinal) ||
+        if (boneName.Contains("daitai", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("momo", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("thigh", StringComparison.OrdinalIgnoreCase))
+        {
+            if (isLeft) return "j_asi_a_l";
+            if (isRight) return "j_asi_a_r";
+            return "j_kosi";
+        }
+
+        if (boneName.Contains("hiza", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("sune", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("calf", StringComparison.OrdinalIgnoreCase))
+        {
+            if (isLeft) return "j_asi_b_l";
+            if (isRight) return "j_asi_b_r";
+            return "j_kosi";
+        }
+
+        if (boneName.Contains("shiri", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("kokan", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("pelvis", StringComparison.OrdinalIgnoreCase) ||
+            boneName.StartsWith("j_ex_dwn", StringComparison.Ordinal) ||
+            boneName.Contains("sippo", StringComparison.OrdinalIgnoreCase) ||
             boneName.StartsWith("j_sk_", StringComparison.Ordinal))
             return "j_kosi";
 
-        if (boneName.StartsWith("j_ex_glv", StringComparison.Ordinal))
+        if (boneName.Contains("sako", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("kata", StringComparison.OrdinalIgnoreCase))
         {
-            if (boneName.EndsWith("_l", StringComparison.Ordinal)) return "j_te_l";
-            if (boneName.EndsWith("_r", StringComparison.Ordinal)) return "j_te_r";
+            if (isLeft) return "j_sako_l";
+            if (isRight) return "j_sako_r";
             return "j_sebo_c";
         }
 
-        if (boneName.StartsWith("j_ex_sho", StringComparison.Ordinal))
+        if (boneName.StartsWith("j_ex_top", StringComparison.Ordinal))
         {
-            if (boneName.EndsWith("_l", StringComparison.Ordinal)) return "j_asi_c_l";
-            if (boneName.EndsWith("_r", StringComparison.Ordinal)) return "j_asi_c_r";
+            if (boneName.Contains("sako_l", StringComparison.OrdinalIgnoreCase)) return "j_sako_l";
+            if (boneName.Contains("sako_r", StringComparison.OrdinalIgnoreCase)) return "j_sako_r";
+            return "j_sebo_c";
+        }
+
+        if (boneName.StartsWith("j_ex_glv", StringComparison.Ordinal) ||
+            boneName.Contains("yubi", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("te_", StringComparison.OrdinalIgnoreCase))
+        {
+            if (isLeft) return "j_te_l";
+            if (isRight) return "j_te_r";
+            return "j_sebo_c";
+        }
+
+        if (boneName.StartsWith("j_ex_sho", StringComparison.Ordinal) ||
+            boneName.Contains("ashikubi", StringComparison.OrdinalIgnoreCase) ||
+            boneName.Contains("asi_c", StringComparison.OrdinalIgnoreCase))
+        {
+            if (isLeft) return "j_asi_c_l";
+            if (isRight) return "j_asi_c_r";
             return "j_kosi";
+        }
+
+        if (boneName.StartsWith("iv_", StringComparison.OrdinalIgnoreCase) ||
+            boneName.StartsWith("ya_", StringComparison.OrdinalIgnoreCase))
+        {
+            if (boneName.Contains("hara", StringComparison.OrdinalIgnoreCase) ||
+                boneName.Contains("kosi", StringComparison.OrdinalIgnoreCase))
+                return "j_kosi";
+            if (boneName.Contains("sebo", StringComparison.OrdinalIgnoreCase))
+                return "j_sebo_c";
         }
 
         return null;

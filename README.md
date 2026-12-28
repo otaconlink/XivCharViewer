@@ -10,7 +10,7 @@
 ![Godot 4.7 .NET](https://img.shields.io/badge/Godot-4.7%20(.NET%20%2F%20Forward%2B)-478CBF?logo=godotengine&logoColor=white)
 ![Lumina](https://img.shields.io/badge/Lumina-8.x%20(Read--Only)-C8A86B)
 ![AI Assisted](https://img.shields.io/badge/Built%20with-AI%20(Google%20Antigravity)-58B4FF)
-![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-D97706)
+![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)
 
 A desktop 3D character creator, preset importer, glamour viewer, emote/pose editor, and photo studio for *Final Fantasy XIV* (**Dawntrail 7.x** compatible), built with **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina**. It reads directly from your local game installation in **strictly read-only mode**.
 
@@ -20,7 +20,7 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
 
 > **Legal Notice & Read-Only Mode**
 >
-> This repository **does not contain or distribute** any proprietary 3D models, textures, animations, or assets belonging to Square Enix. The application only reads `.sqpack` files and character `.dat` presets from a local *Final Fantasy XIV* installation that the user already owns, and never writes to or modifies the game folder. User-created files are stored exclusively in user directories (`%AppData%\XivCharViewer\Poses` for saved poses and `Pictures\XivCharViewer` for quick-saved photos).
+> This repository **does not contain or distribute** any proprietary 3D models, textures, animations, or assets belonging to Square Enix. The application only reads `.sqpack` files and character `.dat` presets from a local *Final Fantasy XIV* installation that the user already owns, and never writes to or modifies the game folder. User-created files are stored exclusively in user directories (`%AppData%\XivCharViewer\Poses` for saved poses, `%AppData%\XivCharViewer\Mods` for imported `.pmp` mods, `%AppData%\XivCharViewer\settings.json` for preferences, and `Pictures\XivCharViewer` for quick-saved photos).
 
 ---
 
@@ -37,12 +37,12 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
 - **Official visual pickers:** thumbnail grids decoded directly from game data (`CharaMakeType` / `CharaMakeCustomize`) for Face, Hair (with numeric lookup, *Glamourer*-compatible internal hair IDs, and *Modern Aesthetics* filter), and Tail/Ears.
 - **Official color palettes:** read directly from `chara/xls/charamake/human.cmp` (192 colors for Skin, Hair, Highlights, Eyes, and Tattoos; 96 Light/Dark colors for Lips and Face Paint).
 
-### Official FFXIV Character Preset Importer (`.dat`)
+### Official FFXIV Character Preset Importer & Exporter (`.dat`)
 - Automatically detects saved presets (`FFXIV_CHARA_*.dat`) in `Documents\My Games\FINAL FANTASY XIV - A Realm Reborn` (including localized Windows Documents folders and OneDrive paths).
-- Also supports manually opening any `.dat` file to import race, clan, gender, proportions, face, hair, colors, facial features, lips, and face paint in one click.
+- Supports importing any `.dat` file in one click **and exporting your current character back into an official 212-byte `FFXIV_CHARA_XX.dat` preset** compatible with the FFXIV Character Creator.
 
-### Glamour, Equipment & Dyes
-- Searchable catalog of thousands of equippable items (**Head, Body, Hands, Legs, Feet**) with automatic race/gender restriction filtering (`EquipRaceCategory`).
+### Glamour, Equipment, Facewear & Dyes
+- Searchable catalog of thousands of equippable items (**Head, Body, Hands, Legs, Feet**) + **Dawntrail 7.0+ Facewear / Glasses (`Glasses` sheet, 730+ items)** worn independently alongside hats/helmets, with automatic race/gender restriction filtering (`EquipRaceCategory`).
 - **125 official dyes (`Stain`)** with full **2-channel dye support** (`Dye 1` and `Dye 2`).
 - Supports legacy (`characterlegacy.shpk`), Dawntrail (`character.shpk` 64-byte ColorSet with native `Roughness` and `Metalness`), and sheer fabric (`characterstockings.shpk`) shaders.
 - **Automatic anti-clipping, racial variants & `/visor`:** full 64-bit `equipmentparameter.eqp` support (pants/boots, sleeves/gloves, hair crown `atr_kam` + `shp_hib` under hats, Miqo'te/Elezen/Au Ra/Viera ears & horns, racial tail holes `atr_tls`/`atr_tlh`), `.imc` variant masks, and animated/glow headgear **`/visor`** toggle via `gimmickparameter.gmp` & `extra_met.est`.
@@ -70,6 +70,12 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
   9. Chroma Key (Green)
   10. Chroma Key (White)
 - ***Aether & Gold* UI theme:** clean dark slate & champagne-gold styling with maximized/borderless-fullscreen support and orbital camera presets (**Body** / **Face**).
+
+### Plugins Tab (Optional Glamourer & Penumbra Integrations)
+- **Glamourer Integration (opt-in collapsible card):** auto-detects saved Glamourer `.json` designs on your PC, lets you browse/load/save designs, and **import/export Glamourer Base64 sharing strings** (including Customize, Equipment, 2-channel Dyes, Facewear, and `/visor`).
+- **Penumbra Mods Integration (opt-in collapsible card, Read-Only VFS):** reads your local Penumbra `ModDirectory` and imports **`.pmp`** packages into `%AppData%\XivCharViewer\Mods` without modifying FFXIV or Penumbra files.
+  - Supports Penumbra **FileVersion 3 & 4** (`meta.json`, `default_mod.json`, `group_*.json`), `PageNames`, and all 4 option group types (**`Single`**, **`Multi`**, **`Imc`** toggles, and **`Combining`**).
+  - Supports priority stacking (higher-priority mods override lower ones only on conflicting files, with `⚡` conflict indicators), meta manipulations (**`Atr`**, **`Shp`**, **`Eqdp`**, **`Eqp`**, **`Imc`**), `.mtrl` Sampler CRC32 texture binding, custom mod skeleton fallback, and **Changed Items** with 1-click **Equip**.
 
 ### Photo Studio (Screenshot & Interactive Crop)
 - Clean **HUD-free** 3D capture at **1×** or **2× supersampled** resolution via the Photo button or `F12`.
@@ -114,7 +120,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Aether & Gold theme, drawers, pickers & crop modal
 │       └── Shaders/                 # PBR shaders (skin, 1/2-sided hair, brows, eyes, gear, skybox)
 └── tests/
-    └── XivViewer.Core.Tests/        # 32-check validation suite against local game data
+    └── XivViewer.Core.Tests/        # 69-check validation suite against local game data
 ```
 
 ---
@@ -147,7 +153,7 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. (Optional) Build a standalone Windows x64 release ZIP locally
-.\scripts\build-release.ps1 -Version "0.5.0"
+.\scripts\build-release.ps1 -Version "0.6.0"
 ```
 
 To run from the editor, open `src/XivViewer.Godot/project.godot` in **Godot 4.7 (.NET)** and press **F5**.
@@ -161,11 +167,6 @@ To run from the editor, open `src/XivViewer.Godot/project.godot` in **Godot 4.7 
 
 ---
 
-## License (Non-Commercial)
+## License
 
-This project is licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`PolyForm-Noncommercial-1.0.0`).
-
-- **Permitted:** personal use, study, modification, and free non-commercial redistribution.
-- **Not permitted:** commercial use, selling this software or derivatives, or using it for commercial products/services.
-
-> Required Notice: Copyright (c) 2026 otaconlink (https://github.com/otaconlink/XivCharViewer)
+This project is licensed under the **[GNU General Public License v3.0](LICENSE)** (`GPL-3.0-only`), enabling full compatibility with the FFXIV open-source plugin ecosystem (such as Glamourer and Penumbra).

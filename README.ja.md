@@ -10,7 +10,7 @@
 ![Godot 4.7 .NET](https://img.shields.io/badge/Godot-4.7%20(.NET%20%2F%20Forward%2B)-478CBF?logo=godotengine&logoColor=white)
 ![Lumina](https://img.shields.io/badge/Lumina-8.x%20(Read--Only)-C8A86B)
 ![AI Assisted](https://img.shields.io/badge/AI%E5%8D%94%E5%8A%9B%E9%96%8B%E7%99%BA-Google%20Antigravity-58B4FF)
-![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-D97706)
+![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)
 
 **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** で開発された、*ファイナルファンタジーXIV*（**黄金のレガシー / Dawntrail 7.x** 対応）向けのデスクトップ 3D キャラクタークリエイター・プリセット読み込み・ミラプリ試着・エモート／ポーズ編集・フォトスタジオアプリです。ローカルにインストールされたゲームデータを **完全な読み取り専用（Read-Only）** で読み込みます。
 
@@ -20,7 +20,7 @@
 
 > **法的注意および読み取り専用モードについて**
 >
-> 本リポジトリには、株式会社スクウェア・エニックスの著作物である 3D モデル・テクスチャ・アニメーション・データ類は **一切含まれていません**。ユーザーが所有・インストールしているローカルの *FFXIV* の `.sqpack` ファイルやキャラクター保存データ（`.dat`）を読み取るのみで、ゲームフォルダへの書き込みや改変は一切行いません。ユーザーが保存したポーズ（`%AppData%\XivCharViewer\Poses`）やスクリーンショット（`ピクチャ\XivCharViewer`）はユーザーフォルダのみに保存されます。
+> 本リポジトリには、株式会社スクウェア・エニックスの著作物である 3D モデル・テクスチャ・アニメーション・データ類は **一切含まれていません**。ユーザーが所有・インストールしているローカルの *FFXIV* の `.sqpack` ファイルやキャラクター保存データ（`.dat`）を読み取るのみで、ゲームフォルダへの書き込みや改変は一切行いません。ユーザーが保存したポーズ（`%AppData%\XivCharViewer\Poses`）、インポートした `.pmp` Mod（`%AppData%\XivCharViewer\Mods`）、設定（`%AppData%\XivCharViewer\settings.json`）、スクリーンショット（`ピクチャ\XivCharViewer`）はユーザーフォルダのみに保存されます。
 
 ---
 
@@ -37,12 +37,12 @@
 - **公式サムネイル選択 UI:** ゲーム内アイコン（`CharaMakeType` / `CharaMakeCustomize`）を用いた顔・髪型（番号入力、*Glamourer* 互換の内部髪型 ID、*ヘアカタログ* フィルタ対応）・尾／耳のビジュアル選択。
 - **公式カラーパレット:** `chara/xls/charamake/human.cmp` から直接読み込み（肌・髪・メッシュ・瞳・装飾 192 色、唇・フェイスペイント 薄い／濃い各 96 色）。
 
-### 公式キャラクター保存データ（`.dat`）インポーター
+### 公式キャラクター保存データ（`.dat`）インポート＆エクスポート
 - `ドキュメント\My Games\FINAL FANTASY XIV - A Realm Reborn`（OneDrive 同期フォルダや日本語版 Windows パスを含む）内の `FFXIV_CHARA_*.dat` を自動検出。
-- 任意の `.dat` ファイルを手動で開くこともでき、種族・部族・性別・体格・顔パーツ・髪型・カラー・フェイスペイントをワンクリックで復元できます。
+- 任意の `.dat` ファイルの読み込みに加え、**現在のキャラクターを公式 212 バイト形式の `FFXIV_CHARA_XX.dat` として書き出し**て FFXIV ゲーム内キャラクリで読み込むこともできます。
 
-### ミラプリ（装備試着）＆染色
-- **頭・胴・手・脚・足** の装備カタログを検索でき、種族・性別制限（`EquipRaceCategory`）を自動フィルタリング。
+### ミラプリ（装備試着）・フェイスアクセサリー＆染色
+- **頭・胴・手・脚・足** の装備カタログに加え、**黄金のレガシー 7.0+ フェイスアクセサリー／眼鏡（730 種以上）** を頭装備と同時に装備可能（種族・性別制限 `EquipRaceCategory` 自動フィルタ対応）。
 - **公式カララント 125 色（`Stain`）** および **2 チャンネル染色（`Dye 1` / `Dye 2`）** に完全対応。
 - 従来形式（`characterlegacy.shpk`）、Dawntrail 形式（`character.shpk` の 64 バイト ColorSet・ネイティブ `Roughness` / `Metalness`）、透け素材（`characterstockings.shpk`）に対応。
 - **装備の重なり補正・種族バリエーション・`/visor` 対応:** `equipmentparameter.eqp`（64 ビット完全対応：帽子下の髪 `atr_kam`＋`shp_hib`、ミコッテ／エレゼン／アウラ／ヴィエラの耳・角、尻尾穴 `atr_tls`/`atr_tlh`）、`.imc` バリアントマスク、および `gimmickparameter.gmp`＋`extra_met.est` による頭装備 **`/visor`** 開閉・発光切替に対応。
@@ -70,6 +70,12 @@
   9. クロマキー（グリーン）
   10. クロマキー（ホワイト）
 - ***Aether & Gold* テーマ:** ダークネイビーとシャンパンゴールドを基調とした UI、ボーダーレス全画面対応、全身／顔アップのワンクリックカメラ切替。
+
+### Plugins タブ（Glamourer・Penumbra オプション連携）
+- **Glamourer 連携（折りたたみカード・ON/OFF トグル）:** PC に保存された Glamourer の `.json` デザインを自動検出して読み込み／保存でき、**Glamourer Base64 共有文字列のインポート／エクスポート**（キャラクリ・装備・2 チャンネル染色・フェイスアクセサリー・`/visor` 対応）も可能です。
+- **Penumbra Mod 連携（折りたたみカード・ON/OFF トグル・読み取り専用 VFS）:** ローカルの Penumbra Mod フォルダを読み込み、**`.pmp`** パッケージを `%AppData%\XivCharViewer\Mods` に展開して反映します（ゲーム本体や Penumbra フォルダは変更しません）。
+  - Penumbra **FileVersion 3 / 4**（`meta.json`、`default_mod.json`、`group_*.json`）、ページ表示（`PageNames`）、全 4 種のオプショングループ（**`Single`**、**`Multi`**、**`Imc`** トグル、**`Combining`**）に対応。
+  - 優先度スタッキング（上位 Mod が競合ファイルのみ上書き・`⚡` 競合表示）、メタ操作（**`Atr`**、**`Shp`**、**`Eqdp`**、**`Eqp`**、**`Imc`**）、`.mtrl` Sampler CRC32 テクスチャ解決、カスタムボーンフォールバック、および対象装備のワンクリック **Equip** に対応。
 
 ### フォトスタジオ（スクリーンショット＆インタラクティブ切り抜き）
 - **HUD なし** のクリーンな 3D 撮影を **1×** または **2× スーパーサンプリング高解像度** で実行可能（撮影ボタンまたは `F12`）。
@@ -114,7 +120,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Aether & Gold テーマ・パネル・切り抜きモーダル
 │       └── Shaders/                 # PBR シェーダー（肌・片面/両面髪・眉・瞳・装備・背景）
 └── tests/
-    └── XivViewer.Core.Tests/        # ローカルゲームデータに対する 32 項目の検証テスト
+    └── XivViewer.Core.Tests/        # ローカルゲームデータに対する 69 項目の検証テスト
 ```
 
 ---
@@ -147,7 +153,7 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. （任意）Windows x64 配布用 ZIP をローカルで生成
-.\scripts\build-release.ps1 -Version "0.5.0"
+.\scripts\build-release.ps1 -Version "0.6.0"
 ```
 
 エディターから起動する場合は、**Godot 4.7 (.NET)** で `src/XivViewer.Godot/project.godot` を開いて **F5** を押してください。
@@ -161,11 +167,6 @@ dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 ---
 
-## ライセンス（非商用）
+## ライセンス
 
-本プロジェクトは **[PolyForm Noncommercial License 1.0.0](LICENSE)**（`PolyForm-Noncommercial-1.0.0`）の下で公開されています。
-
-- **許可されること:** 個人利用、学習・研究、改変、および非商用目的での無償再配布。
-- **禁止されること:** 商用利用、本ソフトウェアや派生物の販売、商用製品・サービスでの利用。
-
-> Required Notice: Copyright (c) 2026 otaconlink (https://github.com/otaconlink/XivCharViewer)
+本プロジェクトは **[GNU General Public License v3.0](LICENSE)**（`GPL-3.0-only`）の下で公開されており、Glamourer や Penumbra など FFXIV オープンソースプラグインエコシステムとの高い互換性を備えています。

@@ -11,6 +11,7 @@ uniform vec4 hair_color : source_color = vec4(0.62, 0.22, 0.17, 1.0);
 uniform vec4 highlight_color : source_color = vec4(0.90, 0.65, 0.45, 1.0);
 uniform bool enable_highlights = false;
 uniform bool is_eyelash_or_brow = false;
+uniform bool full_alpha_pass = false;
 uniform float normal_strength : hint_range(0.0, 2.0) = 0.85;
 
 varying float v_strand_ao;
@@ -30,15 +31,16 @@ void fragment() {
         discard;
     }
     // For Hair NextPass, skip pixels already rendered opaquely by Pass 1 (preserves Pass 1 Kajiya-Kay sheen!)
-    if (!is_eyelash_or_brow && raw_alpha >= 0.68) {
+    bool use_full_alpha = is_eyelash_or_brow || full_alpha_pass;
+    if (!use_full_alpha && raw_alpha >= 0.68) {
         discard;
     }
 
     // Soft feathered transparency:
-    // - On eyebrows/eyelashes (_etc_a): full smooth alpha preserves entire feathered brow tail & lashes!
+    // - On eyebrows/eyelashes (_etc_a) and standalone translucent overlays: full smooth alpha!
     // - On hair NextPass: smoothly blends wispy hairline & strand tips over forehead/background!
-    float final_alpha = is_eyelash_or_brow
-        ? clamp(raw_alpha * 1.18, 0.0, 1.0)
+    float final_alpha = use_full_alpha
+        ? clamp(raw_alpha * (is_eyelash_or_brow ? 1.18 : 1.0), 0.0, 1.0)
         : smoothstep(0.02, 0.68, raw_alpha);
 
     ALPHA = final_alpha;

@@ -29,7 +29,16 @@ public sealed partial class PoseController : Node
     private float _tailOrEarScale = 1.0f;
 
     private static readonly string[] BustBones = ["j_mune_l", "j_mune_r"];
-    private static readonly string[] TailEarBones = ["j_sippo_a", "j_mimi_l", "j_mimi_r"];
+    // Child segment bones whose local position vector defines segment length (purely along +X in FFXIV .sklb).
+    // Scaling their local translation changes ONLY length while preserving cross-section thickness and avoiding shear during emotes!
+    private static readonly string[] TailEarLengthBones =
+    [
+        "n_sippo_b", "n_sippo_c", "n_sippo_d", "n_sippo_e",
+        "j_zera_b_l", "j_zera_b_r",
+        "j_zerb_b_l", "j_zerb_b_r",
+        "j_zerc_b_l", "j_zerc_b_r",
+        "j_zerd_b_l", "j_zerd_b_r"
+    ];
 
     // Headgear /visor state & smooth hinge transition (j_ex_met_va/vb/vc local +Z rotation from GMP)
     private GmpEntry _visorEntry = GmpEntry.Disabled;
@@ -370,12 +379,12 @@ public sealed partial class PoseController : Node
         }
         if (Mathf.Abs(_tailOrEarScale - 1.0f) > 0.001f)
         {
-            foreach (var bn in TailEarBones)
+            foreach (var bn in TailEarLengthBones)
             {
                 int idx = _targetSkel.FindBone(bn);
                 if (idx < 0) continue;
-                var cur = _skel3D.GetBonePoseScale(idx);
-                _skel3D.SetBonePoseScale(idx, cur * _tailOrEarScale);
+                var curPos = _skel3D.GetBonePosePosition(idx);
+                _skel3D.SetBonePosePosition(idx, curPos * _tailOrEarScale);
             }
         }
     }

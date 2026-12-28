@@ -22,8 +22,13 @@ public sealed class EquipmentCatalog
 
     private readonly List<StainInfo> _dyes = new();
     private readonly Dictionary<uint, StainInfo> _dyesById = new();
+    private readonly List<FacewearItem> _facewear = new();
+    private readonly Dictionary<ushort, FacewearItem> _facewearById = new();
+    private readonly Dictionary<(EquipmentSlot Slot, uint ItemId), EquipmentItem> _itemsById = new();
     private readonly Dictionary<ushort, ImcFile?> _imcCache = new();
     private bool _loaded;
+
+    public void ClearImcCache() => _imcCache.Clear();
 
     public EquipmentCatalog(GameDataService data)
     {
@@ -37,6 +42,7 @@ public sealed class EquipmentCatalog
 
         LoadStains();
         LoadItems();
+        LoadFacewear();
         _loaded = true;
     }
 
@@ -118,6 +124,66 @@ public sealed class EquipmentCatalog
         return _dyesById.TryGetValue(dyeId, out var stain) ? stain : null;
     }
 
+    public EquipmentItem? GetItemById(EquipmentSlot slot, uint itemId)
+    {
+        if (itemId == 0)
+            return null;
+
+        EnsureLoaded();
+        return _itemsById.TryGetValue((slot, itemId), out var item) ? item : null;
+    }
+
+    public List<EquipmentItem> GetItemsByModel(ushort modelId, EquipmentSlot slot)
+    {
+        EnsureLoaded();
+        var list = new List<EquipmentItem>();
+        if (modelId == 0)
+            return list;
+
+        foreach (var item in _itemsBySlot[slot])
+        {
+            if (item.ModelId == modelId)
+                list.Add(item);
+        }
+        list.Sort((a, b) => a.VariantId.CompareTo(b.VariantId));
+        return list;
+    }
+
+    public int GetFacewearCount()
+    {
+        EnsureLoaded();
+        return _facewear.Count;
+    }
+
+    public FacewearItem? GetFacewearById(ushort glassesId)
+    {
+        if (glassesId == 0)
+            return null;
+
+        EnsureLoaded();
+        return _facewearById.TryGetValue(glassesId, out var fw) ? fw : null;
+    }
+
+    public List<FacewearItem> SearchFacewear(string? query, int maxResults = 60)
+    {
+        EnsureLoaded();
+        if (string.IsNullOrWhiteSpace(query))
+            return _facewear.Take(maxResults).ToList();
+
+        var q = query.Trim();
+        var startsWith = new List<FacewearItem>(maxResults);
+        var contains = new List<FacewearItem>(maxResults);
+        foreach (var fw in _facewear)
+        {
+            if (fw.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+                startsWith.Add(fw);
+            else if (fw.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                contains.Add(fw);
+        }
+        startsWith.AddRange(contains);
+        return startsWith.Take(maxResults).ToList();
+    }
+
     /// <summary>
     /// Resolves an equipment item's IMC MaterialId (v0001, v0002, ...) and 10-bit AttributeMask
     /// (controlling atr_mv/tv/gv/dv/sv_a..j submesh visibility) for its slot and variant.
@@ -134,37 +200,51 @@ public sealed class EquipmentCatalog
             _imcCache[modelId] = imc;
         }
 
-        if (imc is null)
-            return (Math.Max(1, (int)variantId), 0x03FF);
+        int resolvedMat = Math.Max(1, (int)variantId);
+        ushort resolvedMask = 0x03FF;
 
-        try
+        if (imc is not null)
         {
-            var part = imc.GetPart(slot.ToImcPartIndex());
-            var def = part.DefaultVariant;
-            if (part.Variants is { Length: > 0 })
+            try
             {
-                // IMC variants are 1-based in Item.ModelMain (variantId 1 -> index 0)
-                int idx = variantId > 0 ? variantId - 1 : 0;
-                if (idx >= part.Variants.Length)
-                    idx = 0;
+                var part = imc.GetPart(slot.ToImcPartIndex());
+                var def = part.DefaultVariant;
+                if (part.Variants is { Length: > 0 })
+                {
+                    // IMC variants are 1-based in Item.ModelMain (variantId 1 -> index 0)
+                    int idx = variantId > 0 ? variantId - 1 : 0;
+                    if (idx >= part.Variants.Length)
+                        idx = 0;
 
-                var entry = part.Variants[idx];
-                bool entryValid = entry.MaterialId > 0 || entry.AttributeMask != 0;
-                int matId = entry.MaterialId > 0
-                    ? entry.MaterialId
-                    : (def.MaterialId > 0 ? def.MaterialId : 1);
-                ushort attrMask = entryValid ? entry.AttributeMask : def.AttributeMask;
-                return (matId, attrMask);
+                    var entry = part.Variants[idx];
+                    bool entryValid = entry.MaterialId > 0 || entry.AttributeMask != 0;
+                    resolvedMat = entry.MaterialId > 0
+                        ? entry.MaterialId
+                        : (def.MaterialId > 0 ? def.MaterialId : 1);
+                    resolvedMask = entryValid ? entry.AttributeMask : def.AttributeMask;
+                }
+                else
+                {
+                    resolvedMat = def.MaterialId > 0 ? def.MaterialId : 1;
+                    resolvedMask = def.AttributeMask != 0 ? def.AttributeMask : (ushort)0x03FF;
+                }
             }
-
-            return (def.MaterialId > 0 ? def.MaterialId : 1, def.AttributeMask != 0 ? def.AttributeMask : (ushort)0x03FF);
+            catch
+            {
+                resolvedMat = 1;
+                resolvedMask = 0x03FF;
+            }
         }
-        catch
+
+        // Apply active Penumbra IMC option group / manipulation override (e.g. clothing toggles for atr_tv_a..j)
+        if (_data.TryGetImcOverride(modelId, slot, variantId, out var imcOv))
         {
-            // Fall back safely to v0001 + all attributes visible
+            resolvedMask = imcOv.AttributeMask;
+            if (!imcOv.OnlyAttributes && imcOv.MaterialId > 0)
+                resolvedMat = imcOv.MaterialId;
         }
 
-        return (1, 0x03FF);
+        return (resolvedMat, resolvedMask);
     }
 
     public int ResolveMaterialVariant(ushort modelId, EquipmentSlot slot, ushort variantId)
@@ -250,7 +330,7 @@ public sealed class EquipmentCatalog
 
             var (allowedFlags, restrLabel) = ResolveRestriction(row.EquipRestriction.ValueNullable);
 
-            _itemsBySlot[slot.Value].Add(new EquipmentItem(
+            var eqItem = new EquipmentItem(
                 row.RowId,
                 name,
                 row.Icon,
@@ -260,12 +340,47 @@ public sealed class EquipmentCatalog
                 row.DyeCount,
                 row.LevelEquip,
                 allowedFlags,
-                restrLabel));
+                restrLabel);
+            _itemsBySlot[slot.Value].Add(eqItem);
+            _itemsById[(slot.Value, row.RowId)] = eqItem;
         }
 
         // Sort alphabetically for clean browsing
         foreach (var list in _itemsBySlot.Values)
             list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void LoadFacewear()
+    {
+        _facewear.Clear();
+        _facewearById.Clear();
+
+        var sheet = _data.GetExcelSheet<Glasses>();
+        if (sheet is null)
+            return;
+
+        foreach (var row in sheet)
+        {
+            if (row.RowId == 0 || row.Model == 0)
+                continue;
+
+            var name = row.Name.ToString();
+            if (string.IsNullOrWhiteSpace(name))
+                continue;
+
+            ushort modelId = (ushort)(row.Model & 0xFFFF);
+            ushort variantId = (ushort)((row.Model >> 16) & 0xFFFF);
+            if (modelId == 0)
+                continue;
+            if (variantId == 0)
+                variantId = 1;
+
+            var fw = new FacewearItem((ushort)row.RowId, name, (uint)Math.Max(0, row.Icon), modelId, variantId);
+            _facewear.Add(fw);
+            _facewearById[fw.GlassesId] = fw;
+        }
+
+        _facewear.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
     }
 
     private static (EquipRestrictionFlags Flags, string Label) ResolveRestriction(EquipRaceCategory? erc)

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading 'v' (e.g. 0.5.0)"
+        description: "Release version without leading 'v' (e.g. 0.6.0)"
         required: true
-        default: "0.5.1"
+        default: "0.6.0"
 
 permissions:
   contents: write
@@ -122,12 +122,14 @@ jobs:
             *(Versão pronta para executar — não precisa instalar Godot nem .NET SDK.)*
 
             ### What's Changed / Novidades nesta versão
-            - **Headgear `/visor` support (`gimmickparameter.gmp` + `extra_met.est`):** smooth animated opening/closing for 226 articulated visors/goggles/helmets (e.g. *Alexandrian Visor*, *Machinist's Goggles*, *Hood of the Black Griffin*, *Bozjan Goggles*) and glow toggling for 41 emissive visors (e.g. *Late Allagan Mask*, *Scaevan Headgear*), plus `[Visor]` badges in Head item search.
-            - **Fixed mask/visor animation in emotes:** extra headgear bones (`j_ex_met_va/vb/vc`, `j_ex_met_a/b/c`, `n_ear_*`) now merge directly from `skl_cYYYYmXXXX.sklb` under `j_kao` and fall back to head/chest/pelvis properly so masks animate seamlessly with the body during emotes.
-            - **Hair hiding & compression under hats (`HeadHideScalp`):** hats like *Aetherial Hunting Hat*, *Straw Hat*, *Cavalier's Hat*, *Survival Hat*, berets, and caps now cleanly hide upper scalp hair (`atr_kam`) and apply `shp_hib` so hair no longer pokes through hats.
-            - **Miqo'te ear flaps & racial ears/horns under helmets:** full 64-bit `equipmentparameter.eqp` support hiding Miqo'te inner/outer ear flaps (`atr_top` on Face & Hair), Human/Elezen/Lalafell ears (`atr_mim`), Au Ra horns (`atr_hrn`), and Viera ears (`Ear`) when required by helmets/hoods.
-            - **Racial tail-hole variants & IMC `AttributeMask`:** pants and tops now properly switch `atr_tls` / `atr_tlh` for tailed vs non-tailed races, hide tails on bulky robes (`BodyShowTail`/`LegsShowTail`), and filter overlapping `.imc` variant parts (`atr_mv/tv/gv/dv/sv_a..j`).
-            - **Multilingual READMEs (EN / PT-BR / JA)** and **PolyForm Noncommercial 1.0.0** license bundled in the package.
+            - **Dawntrail 7.0+ Facewear / Glasses:** full support for the independent Facewear bonus slot (`Glasses` sheet, 730+ glasses/eyewear) rendered alongside hats and helmets.
+            - **Official FFXIV `.dat` Character Preset Export:** export your customized character back into an official 212-byte `FFXIV_CHARA_XX.dat` preset readable by the in-game Character Creator.
+            - **New `Plugins` tab (Key `4`) — Opt-in Glamourer & Penumbra Integrations** (stacked collapsible cards):
+              - **Glamourer Integration:** auto-detects saved PC `.json` designs to load/save, and imports/exports Glamourer Base64 sharing strings (Customize, Equipment, 2-channel Dyes, Facewear, and `/visor`).
+              - **Penumbra Mods Integration (Read-Only VFS):** reads your local Penumbra `ModDirectory` and imports `.pmp` archives into `%AppData%\XivCharViewer\Mods`. Supports FileVersion 3 & 4 layouts, `Single`, `Multi`, `Imc` (toggle checkboxes), and `Combining` option groups, `PageNames`, priority stacking with per-file conflict detection (`⚡`), meta manipulations (`Atr`, `Shp`, `Eqdp`, `Eqp`, `Imc`), `.mtrl` Sampler CRC32 texture binding, custom mod skeleton bone fallback, and **Changed Items** with 1-click **Equip**.
+            - **Tail & Viera Ear Length Fix:** adjusts only segment length (`n_sippo_b..e` and all 4 Viera ear rigs `j_zer[a-d]_b_l/r`) without changing girth/thickness or shearing during emotes, and no longer affects Miqo'te ears (`j_mimi_l/r`).
+            - **EQP Forearm & Knee Visibility Fix:** corrected `Hands` & `Feet` bitmask polarity so short/invisible items (e.g. *The Emperor's New* set) no longer hide forearms or knees.
+            - **License switched to GNU GPL-3.0 (`GPL-3.0-only`)** for full compatibility with the FFXIV open-source plugin ecosystem.
 
             ### Quick Start / Como usar
             1. Download `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` and extract it to any folder.

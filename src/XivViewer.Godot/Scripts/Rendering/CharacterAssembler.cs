@@ -87,6 +87,11 @@ public sealed class CharacterAssembler
         {
             foreach (var mesh in part.Meshes)
             {
+                // Skip optional addon submeshes whose .mtrl does not exist (matches FFXIV engine behavior:
+                // uninstalled optional addon meshes stay invisible instead of rendering as untextured geometry).
+                if (mesh.Material is null && !string.IsNullOrEmpty(mesh.MaterialName))
+                    continue;
+
                 string shader = (mesh.Material?.ShaderPackageName ?? string.Empty).ToLowerInvariant();
 
                 // Skip eyelid-shadow occlusion shells; render charactertattoo.shpk only when facial features are enabled
@@ -173,11 +178,18 @@ public sealed class CharacterAssembler
 
         bool isIris = shader.Contains("iris") || matName.Contains("_iri_");
         bool isTattoo = shader.Contains("tattoo");
+        bool isCharacterGear = shader.Contains("character");
         bool isEyelashOrBrow = shader.Contains("hair") && matName.Contains("_etc_");
         // Route hair accessories (_acc_* using characterlegacy/character.shpk) to gear shader instead of hair shader!
-        bool isHairAccessory = (partSlot == "Hair" || matName.Contains("_acc_")) && shader.Contains("character");
-        bool isHair = !isHairAccessory && (shader.Contains("hair") || partSlot is "Hair" or "Tail" or "Ear");
-        bool isSkin = shader.Contains("skin") || matName.Contains("_fac_") || matName.Contains("b0001") || matName.Contains("b0101");
+        bool isHairAccessory = (partSlot == "Hair" || matName.Contains("_acc_")) && isCharacterGear;
+        bool isHair = !isHairAccessory && (shader.Contains("hair") || (!isCharacterGear && !shader.Contains("skin") && partSlot is "Hair" or "Tail" or "Ear"));
+        // Translucent body hair.shpk overlays blend cleanly over skin with _hairAlphaShader
+        bool isTranslucentBodyHairOverlay = isHair && !isEyelashOrBrow
+            && (mesh.Material?.EnableTranslucency ?? false)
+            && partSlot is not ("Hair" or "Tail" or "Ear");
+        // Never hijack character.shpk / hair.shpk materials stored in b0001/material/ (e.g. modded underwear, nails) into the skin shader!
+        bool isSkin = shader.Contains("skin")
+            || (!isCharacterGear && !isHair && !isIris && !isTattoo && (matName.Contains("_fac_") || matName.Contains("b0001") || matName.Contains("b0101")));
 
         // 0. Facial Features / Tattoos overlay (charactertattoo.shpk)
         if (isTattoo && _tattooShader is not null)
@@ -201,8 +213,8 @@ public sealed class CharacterAssembler
             return sm;
         }
 
-        // 2a. Eyebrows & Eyelashes (_etc_a): smooth alpha blending preserves full feathered brow tails & lashes!
-        if (isEyelashOrBrow && _hairAlphaShader is not null)
+        // 2a. Eyebrows, Eyelashes (_etc_a), and translucent body hair.shpk overlays: smooth alpha blending!
+        if ((isEyelashOrBrow || isTranslucentBodyHairOverlay) && _hairAlphaShader is not null)
         {
             var sm = new ShaderMaterial
             {
@@ -214,7 +226,8 @@ public sealed class CharacterAssembler
             sm.SetShaderParameter("hair_color", ToGodotColor(state.HairColor));
             sm.SetShaderParameter("highlight_color", ToGodotColor(state.HairHighlightColor));
             sm.SetShaderParameter("enable_highlights", false);
-            sm.SetShaderParameter("is_eyelash_or_brow", true);
+            sm.SetShaderParameter("is_eyelash_or_brow", isEyelashOrBrow);
+            sm.SetShaderParameter("full_alpha_pass", true);
             return sm;
         }
 

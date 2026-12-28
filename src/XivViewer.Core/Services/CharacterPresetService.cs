@@ -322,4 +322,142 @@ public static partial class CharacterPresetService
         state.FacePaintColorIndex = Math.Clamp(c[25] & 0x7F, 0, fpPal.Length - 1);
         state.FacePaintColor = fpPal[state.FacePaintColorIndex];
     }
+
+    /// <summary>
+    /// Applies a raw 26-byte CustomizeData array directly to CharacterState (used by Glamourer &amp; .dat presets).
+    /// </summary>
+    public static void ApplyCustomizeBytes(
+        byte[] customizeData,
+        CharacterState state,
+        CharacterCatalog catalog,
+        CharacterPaletteService palettes)
+    {
+        if (customizeData.Length < CustomizeLength)
+            return;
+
+        byte clanByte = customizeData[4];
+        if (clanByte < 1 || clanByte > 16)
+            return;
+
+        var tempPreset = new CharacterPresetInfo(
+            0, string.Empty, string.Empty, string.Empty,
+            DateTimeOffset.Now, (XivClan)clanByte,
+            customizeData[1] == 0 ? XivGender.Male : XivGender.Female,
+            customizeData);
+        ApplyToState(tempPreset, state, catalog, palettes);
+    }
+
+    /// <summary>
+    /// Encodes the current CharacterState into the official 26-byte FFXIV CustomizeData binary structure.
+    /// </summary>
+    public static byte[] BuildCustomizeBytes(CharacterState state, CharacterCatalog catalog)
+    {
+        var c = new byte[CustomizeLength];
+        c[0] = GetRaceByte(state.Clan);
+        c[1] = state.Gender == XivGender.Male ? (byte)0 : (byte)1;
+        c[2] = 1; // BodyType (standard adult)
+        c[3] = (byte)Math.Clamp(state.Height, 0, 100);
+        c[4] = (byte)state.Clan;
+
+        // Face choice: map model FaceId back to 1-based CharaMakeType index if applicable
+        var faces = catalog.GetFaceOptions(state.Clan, state.Gender);
+        int faceIdx = faces.FindIndex(f => f.Id == state.FaceId);
+        c[5] = faceIdx >= 0 ? (byte)(faceIdx + 1) : (byte)Math.Clamp(state.FaceId, 1, 255);
+
+        c[6] = (byte)Math.Clamp(state.HairId, 0, 255);
+        c[7] = state.EnableHairHighlights ? (byte)0x80 : (byte)0x00;
+        c[8] = (byte)Math.Clamp(state.SkinColorIndex, 0, 255);
+        c[9] = (byte)Math.Clamp(state.EyeColorIndex, 0, 255);
+        c[10] = (byte)Math.Clamp(state.HairColorIndex, 0, 255);
+        c[11] = (byte)Math.Clamp(state.HairHighlightColorIndex, 0, 255);
+        c[12] = (byte)(state.FacialFeatureMask & 0x7F);
+        c[13] = (byte)Math.Clamp(state.TattooColorIndex, 0, 255);
+        c[14] = (byte)Math.Clamp(state.Eyebrows, 0, 255);
+        c[15] = (byte)Math.Clamp(state.EnableOddEyes ? state.EyeRightColorIndex : state.EyeColorIndex, 0, 255);
+        c[16] = (byte)((state.EyeShape & 0x7F) | (state.IrisSize != 0 ? 0x80 : 0x00));
+        c[17] = (byte)Math.Clamp(state.Nose, 0, 255);
+        c[18] = (byte)Math.Clamp(state.Jaw, 0, 255);
+        c[19] = (byte)((state.Mouth & 0x7F) | (state.LipMode != 0 ? 0x80 : 0x00));
+        c[20] = state.LipMode == 0
+            ? (byte)0
+            : (byte)((state.LipColorIndex & 0x7F) | (state.LipMode == 1 ? 0x80 : 0x00));
+        c[21] = (byte)Math.Clamp(state.TailOrEarLength, 0, 100);
+
+        var tails = catalog.GetTailOrEarOptions(state.Clan, state.Gender);
+        int tailIdx = tails.FindIndex(t => t.Id == state.TailOrEarId);
+        c[22] = tailIdx >= 0 ? (byte)(tailIdx + 1) : (byte)Math.Clamp(state.TailOrEarId, 0, 255);
+
+        c[23] = (byte)Math.Clamp(state.BustSize, 0, 100);
+        c[24] = state.FacePaintId > 0
+            ? (byte)((state.FacePaintId & 0x7F) | (state.FlipFacePaint ? 0x80 : 0x00))
+            : (byte)0;
+        c[25] = state.FacePaintId > 0
+            ? (byte)((state.FacePaintColorIndex & 0x7F) | (state.FacePaintMode == 1 ? 0x80 : 0x00))
+            : (byte)0;
+
+        return c;
+    }
+
+    /// <summary>
+    /// Exports the current CharacterState into an official 212-byte FFXIV_CHARA_XX.dat preset file
+    /// readable directly by Final Fantasy XIV's Character Creator &amp; Benchmark.
+    /// </summary>
+    public static void SavePresetFile(
+        string filePath,
+        CharacterState state,
+        CharacterCatalog catalog,
+        string comment = "")
+    {
+        const int totalSize = 212;
+        var data = new byte[totalSize];
+
+        // Header: Magic (0x2013FF14) + Version (4 = Dawntrail)
+        BitConverter.GetBytes(PresetMagic).CopyTo(data, 0x00);
+        BitConverter.GetBytes(4u).CopyTo(data, 0x04);
+
+        // 26-byte CustomizeData at 0x10..0x29
+        byte[] cust = BuildCustomizeBytes(state, catalog);
+        Buffer.BlockCopy(cust, 0, data, CustomizeOffset, CustomizeLength);
+
+        // Voice (0x2A) = 1, Guardian/Birthday (0x2B) = 1
+        data[0x2A] = 1;
+        data[0x2B] = 1;
+
+        // Unix timestamp at 0x2C
+        uint nowUnix = (uint)Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 0, uint.MaxValue);
+        BitConverter.GetBytes(nowUnix).CopyTo(data, TimestampOffset);
+
+        // UTF-8 Comment at 0x30..0xCF (max 159 bytes + null terminator)
+        if (!string.IsNullOrWhiteSpace(comment))
+        {
+            byte[] cmtBytes = Encoding.UTF8.GetBytes(comment.Trim());
+            int len = Math.Min(cmtBytes.Length, totalSize - CommentOffset - 1);
+            Buffer.BlockCopy(cmtBytes, 0, data, CommentOffset, len);
+        }
+
+        // Standard FFXIV .dat checksum at 0x08 (byte sum over payload 0x10..0xD3)
+        uint checksum = 0;
+        for (int i = CustomizeOffset; i < totalSize; i++)
+            checksum += data[i];
+        BitConverter.GetBytes(checksum).CopyTo(data, 0x08);
+
+        string? dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+
+        File.WriteAllBytes(filePath, data);
+    }
+
+    public static byte GetRaceByte(XivClan clan) => clan switch
+    {
+        XivClan.Midlander or XivClan.Highlander => 1,
+        XivClan.Wildwood or XivClan.Duskwight => 2,
+        XivClan.Plainsfolk or XivClan.Dunesfolk => 3,
+        XivClan.SeekerOfTheSun or XivClan.KeeperOfTheMoon => 4,
+        XivClan.SeaWolf or XivClan.Hellsguard => 5,
+        XivClan.Raen or XivClan.Xaela => 6,
+        XivClan.Helions or XivClan.TheLost => 7,
+        XivClan.Rava or XivClan.Veena => 8,
+        _ => 1
+    };
 }

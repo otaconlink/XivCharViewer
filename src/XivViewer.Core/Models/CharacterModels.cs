@@ -112,6 +112,9 @@ public sealed class CharacterState
     // Headgear /visor toggle state (false = default/closed, true = toggled/open)
     public bool VisorOpen { get; set; } = false;
 
+    // Dawntrail 7.0+ Facewear (Glasses bonus slot, worn independently of Head equipment)
+    public FacewearItem? Facewear { get; set; }
+
     public CharacterState Clone()
     {
         var copy = new CharacterState
@@ -154,7 +157,8 @@ public sealed class CharacterState
             HairHighlightColor = HairHighlightColor,
             EyeColor = EyeColor,
             EyeRightColor = EyeRightColor,
-            VisorOpen = VisorOpen
+            VisorOpen = VisorOpen,
+            Facewear = Facewear
         };
         foreach (var (slot, eq) in Equipment)
             copy.Equipment[slot] = eq.Clone();

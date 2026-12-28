@@ -32,9 +32,47 @@ public sealed class ModelDecoder
         IReadOnlySet<string>? hiddenAttributes = null,
         IReadOnlySet<string>? activeShapes = null)
     {
+        // Merge Penumbra Atr manipulations (Entry=false hides attribute submesh; Entry=true forces visibility)
+        IReadOnlySet<string>? effectiveHidden = hiddenAttributes;
+        var modAtrs = _data.ModAttributeOverrides;
+        if (modAtrs is { Count: > 0 })
+        {
+            var merged = hiddenAttributes is { Count: > 0 }
+                ? new HashSet<string>(hiddenAttributes, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (attrName, visible) in modAtrs)
+            {
+                if (visible)
+                    merged.Remove(attrName);
+                else
+                    merged.Add(attrName);
+            }
+            effectiveHidden = merged;
+        }
+
+        // Merge Penumbra Shp manipulations (Entry=true activates shape key; Entry=false disables it)
+        IReadOnlySet<string>? effectiveShapes = activeShapes;
+        var modShps = _data.ModShapeOverrides;
+        if (modShps is { Count: > 0 })
+        {
+            var mergedShapes = activeShapes is { Count: > 0 }
+                ? new HashSet<string>(activeShapes, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (shapeName, active) in modShps)
+            {
+                if (active)
+                    mergedShapes.Add(shapeName);
+                else
+                    mergedShapes.Remove(shapeName);
+            }
+            effectiveShapes = mergedShapes;
+        }
+
         var part = _parser.DecodePart(
             partSlot, modelPath, targetRaceCode, targetBodyId,
-            materialVariant, equipmentSlot, hiddenAttributes, activeShapes);
+            materialVariant, equipmentSlot, effectiveHidden, effectiveShapes);
         if (part is null)
             return null;
 
@@ -173,6 +211,25 @@ public sealed class ModelDecoder
                     if (decoded is not null && decoded.Meshes.Count > 0)
                         parts.Add(decoded);
                 }
+            }
+        }
+
+        // 3. Dawntrail 7.0+ Facewear (Glasses bonus slot — rendered alongside Head equipment!)
+        if (state.Facewear is { ModelId: > 0 } facewear)
+        {
+            var fwPath = PathResolver.ResolveEquipmentModelPath(_data, targetRace, facewear.ModelId, EquipmentSlot.Head);
+            if (fwPath is not null)
+            {
+                var (matVariant, imcAttrMask) = equipmentCatalog is not null
+                    ? equipmentCatalog.ResolveVariantInfo(facewear.ModelId, EquipmentSlot.Head, facewear.VariantId)
+                    : (Math.Max(1, (int)facewear.VariantId), (ushort)0x03FF);
+
+                var fwHidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                AddImcHiddenAttributes(fwHidden, EquipmentSlot.Head, imcAttrMask);
+
+                var decodedFw = DecodePart("Gear_Facewear", fwPath, targetRace, targetBodyId, matVariant, EquipmentSlot.Head, fwHidden);
+                if (decodedFw is not null && decodedFw.Meshes.Count > 0)
+                    parts.Add(decodedFw);
             }
         }
 

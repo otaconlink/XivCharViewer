@@ -100,6 +100,13 @@ public sealed record StainInfo(
     byte SubOrder,
     bool IsMetallic);
 
+public sealed record FacewearItem(
+    ushort GlassesId,
+    string Name,
+    uint IconId,
+    ushort ModelId,
+    ushort VariantId);
+
 public sealed class EquippedSlotState
 {
     public EquipmentItem? Item { get; set; }

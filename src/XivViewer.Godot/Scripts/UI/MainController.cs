@@ -18,6 +18,7 @@ public partial class MainController : Control
 	private HavokSplineDecoder? _splineDecoder;
 	private ModelDecoder? _modelDecoder;
 	private CharacterAssembler? _assembler;
+	private AppSettings _appSettings = new();
 
 	private readonly CharacterState _state = new();
 	private List<CustomizeOption> _allHairOptions = [];
@@ -40,6 +41,7 @@ public partial class MainController : Control
 	private Button _railCharBtn = null!;
 	private Button _railGearBtn = null!;
 	private Button _railAnimBtn = null!;
+	private Button _railPluginsBtn = null!;
 	private Button _railToggleBtn = null!;
 	private Button _fullscreenBtn = null!;
 	private OptionButton _skyboxOption = null!;
@@ -108,7 +110,9 @@ public partial class MainController : Control
 
 	private GlamourPanel _glamourPanel = null!;
 	private PoseEmotePanel _poseEmotePanel = null!;
+	private PluginsPanel _pluginsPanel = null!;
 	private FileDialog _folderDialog = null!;
+	private FileDialog _savePresetFileDialog = null!;
 
 	// 3D Studio
 	private SubViewportContainer _subContainer = null!;
@@ -175,6 +179,11 @@ public partial class MainController : Control
 		else if (!typing && key.Keycode == Key.Key3)
 		{
 			SelectTab(2);
+			GetViewport().SetInputAsHandled();
+		}
+		else if (!typing && key.Keycode == Key.Key4)
+		{
+			SelectTab(3);
 			GetViewport().SetInputAsHandled();
 		}
 		else if (key.Keycode == Key.F12)
@@ -388,15 +397,16 @@ public partial class MainController : Control
 			AnchorBottom = 0.5f,
 			OffsetLeft = -88,
 			OffsetRight = 0,
-			OffsetTop = -165,
-			OffsetBottom = 165
+			OffsetTop = -205,
+			OffsetBottom = 205
 		};
 		railVBox.AddThemeConstantOverride("separation", 6);
 		AddChild(railVBox);
 
 		_railCharBtn = CreateRailButton("◈\nPersonagem", "Customizar Raça, Rosto, Cabelo e Cores (Tecla 1)", 0);
-		_railGearBtn = CreateRailButton("❖\nRoupas", "Glamour, Equipamentos e Tinturas 2 Canais (Tecla 2)", 1);
+		_railGearBtn = CreateRailButton("❖\nRoupas", "Glamour, Facewear, /visor e Tinturas 2 Canais (Tecla 2)", 1);
 		_railAnimBtn = CreateRailButton("▶\nAnimações", "Emotes, Expressões Faciais e Poses 3D (Tecla 3)", 2);
+		_railPluginsBtn = CreateRailButton("✦\nPlugins", "Integração Glamourer e Penumbra Mods (Tecla 4)", 3);
 
 		_railToggleBtn = new Button
 		{
@@ -411,6 +421,7 @@ public partial class MainController : Control
 		railVBox.AddChild(_railCharBtn);
 		railVBox.AddChild(_railGearBtn);
 		railVBox.AddChild(_railAnimBtn);
+		railVBox.AddChild(_railPluginsBtn);
 		railVBox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 8) });
 		railVBox.AddChild(_railToggleBtn);
 
@@ -467,8 +478,9 @@ public partial class MainController : Control
 		var charPage = BuildCharacterTabPage();
 		var gearPage = BuildGlamourTabPage();
 		var animPage = BuildAnimationTabPage();
+		var pluginsPage = BuildPluginsTabPage();
 
-		_tabPages = [charPage, gearPage, animPage];
+		_tabPages = [charPage, gearPage, animPage, pluginsPage];
 		foreach (var page in _tabPages)
 		{
 			page.SetAnchorsPreset(LayoutPreset.FullRect);
@@ -666,6 +678,18 @@ public partial class MainController : Control
 		_presetFileDialog.FileSelected += ImportPresetFromFile;
 		AddChild(_presetFileDialog);
 
+		// Export official FFXIV Character Preset (.dat) dialog
+		_savePresetFileDialog = new FileDialog
+		{
+			Title = "Exportar Preset de Personagem do FFXIV (FFXIV_CHARA_XX.dat)",
+			Access = FileDialog.AccessEnum.Filesystem,
+			FileMode = FileDialog.FileModeEnum.SaveFile,
+			Filters = ["*.dat ; Presets de Personagem FFXIV (*.dat)"],
+			UseNativeDialog = true
+		};
+		_savePresetFileDialog.FileSelected += ExportPresetToFile;
+		AddChild(_savePresetFileDialog);
+
 		SelectTab(0);
 	}
 
@@ -696,12 +720,14 @@ public partial class MainController : Control
 		XivTheme.StyleRailButton(_railCharBtn, _activeTabIndex == 0 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railGearBtn, _activeTabIndex == 1 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railAnimBtn, _activeTabIndex == 2 && _inspectorVisible);
+		XivTheme.StyleRailButton(_railPluginsBtn, _activeTabIndex == 3 && _inspectorVisible);
 
 		string tabTitle = _activeTabIndex switch
 		{
 			0 => "PERSONAGEM",
 			1 => "ROUPAS / GLAMOUR",
-			_ => "ANIMAÇÕES & POSES"
+			2 => "ANIMAÇÕES & POSES",
+			_ => "PLUGINS (GLAMOURER / PENUMBRA)"
 		};
 		_drawerTitleLabel.Text = tabTitle;
 		_breadcrumbLabel.Text = $"XIV CHAR VIEWER  /  {tabTitle}";
@@ -716,6 +742,7 @@ public partial class MainController : Control
 		XivTheme.StyleRailButton(_railCharBtn, _activeTabIndex == 0 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railGearBtn, _activeTabIndex == 1 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railAnimBtn, _activeTabIndex == 2 && _inspectorVisible);
+		XivTheme.StyleRailButton(_railPluginsBtn, _activeTabIndex == 3 && _inspectorVisible);
 
 		// Center the character cleanly when the panel is hidden, or shift gently left when panel is open
 		if (_camera is not null)
@@ -1212,6 +1239,23 @@ public partial class MainController : Control
 		};
 		presetBtnRow.AddChild(browsePresetBtn);
 
+		var exportPresetBtn = new Button
+		{
+			Text = "Exportar .dat...",
+			SizeFlagsHorizontal = SizeFlags.ExpandFill,
+			TooltipText = "Salvar aparência atual como arquivo oficial FFXIV_CHARA_XX.dat compatível com o Criador do FFXIV"
+		};
+		exportPresetBtn.AddThemeFontSizeOverride("font_size", 11);
+		XivTheme.StylePillActionButton(exportPresetBtn);
+		exportPresetBtn.Pressed += () =>
+		{
+			if (!string.IsNullOrEmpty(_presetFolder) && Directory.Exists(_presetFolder))
+				_savePresetFileDialog.CurrentDir = _presetFolder;
+			_savePresetFileDialog.CurrentFile = "FFXIV_CHARA_40.dat";
+			_savePresetFileDialog.PopupCentered(new Vector2I(720, 480));
+		};
+		presetVbox.AddChild(exportPresetBtn);
+
 		vbox.AddChild(MakeSectionLabel("Raça / Clã e Corpo"));
 		_clanOption = new OptionButton { ClipText = true, FitToLongestItem = false, SizeFlagsHorizontal = SizeFlags.ExpandFill };
 		foreach (XivClan clan in Enum.GetValues<XivClan>())
@@ -1542,6 +1586,26 @@ public partial class MainController : Control
 		return glamourScroll;
 	}
 
+	private Control BuildPluginsTabPage()
+	{
+		var pluginsScroll = new ScrollContainer { HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+		var pad = new MarginContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+		pad.AddThemeConstantOverride("margin_left", 2);
+		pad.AddThemeConstantOverride("margin_right", 8);
+		pad.AddThemeConstantOverride("margin_top", 4);
+		pad.AddThemeConstantOverride("margin_bottom", 8);
+		pluginsScroll.AddChild(pad);
+
+		_pluginsPanel = new PluginsPanel { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+		_pluginsPanel.GlamourerDesignApplied += OnGlamourerDesignApplied;
+		_pluginsPanel.PenumbraVfsChanged += OnPenumbraVfsChanged;
+		_pluginsPanel.EquipItemRequested += OnPluginEquipItemRequested;
+		_pluginsPanel.StatusMessage += msg => _statusLabel.Text = msg;
+		pad.AddChild(_pluginsPanel);
+
+		return pluginsScroll;
+	}
+
 	private Control BuildAnimationTabPage()
 	{
 		var poseScroll = new ScrollContainer
@@ -1733,6 +1797,9 @@ public partial class MainController : Control
 			_glamourPanel.Initialize(_equipment, _catalog, _state, _gmp);
 			_poseEmotePanel.Initialize(_emotes, _catalog, _splineDecoder, _poseController);
 
+			_appSettings = AppSettingsService.Load();
+			_pluginsPanel.Initialize(_appSettings, _state, _catalog, _palettes, _equipment);
+
 			RefreshPresetList();
 			RefreshCatalogAndPalettes();
 			RebuildCharacter(reframeCamera: true);
@@ -1789,17 +1856,62 @@ public partial class MainController : Control
 		ApplyImportedPreset(preset);
 	}
 
-	private void ApplyImportedPreset(CharacterPresetInfo preset)
+	private void ExportPresetToFile(string filePath)
 	{
-		if (_catalog is null || _palettes is null)
+		if (_catalog is null) return;
+		try
+		{
+			if (!filePath.EndsWith(".dat", StringComparison.OrdinalIgnoreCase))
+				filePath += ".dat";
+			CharacterPresetService.SavePresetFile(filePath, _state, _catalog, "XivCharViewer Preset");
+			RefreshPresetList();
+			_statusLabel.Text = $"Preset FFXIV exportado: {Path.GetFileName(filePath)}";
+		}
+		catch (Exception ex)
+		{
+			_statusLabel.Text = $"Erro ao exportar preset .dat: {ex.Message}";
+			GD.PrintErr(ex);
+		}
+	}
+
+	private void OnGlamourerDesignApplied(GlamourerDesignEntry design, bool appliedCustomize, bool appliedEquipment)
+	{
+		if (appliedCustomize)
+			SyncCharacterUiFromState();
+
+		_glamourPanel.RefreshFromState();
+		RefreshCatalogAndPalettes();
+		RebuildCharacter(reframeCamera: appliedCustomize);
+		_statusLabel.Text = $"Design Glamourer carregado: {design.Name} ({design.SummaryTag})\n{_statusLabel.Text}";
+	}
+
+	private void OnPenumbraVfsChanged(PenumbraVfsState vfs, string summary)
+	{
+		if (_gameData is null) return;
+		_gameData.SetModOverrides(vfs);
+		_equipment?.ClearImcCache();
+		_skeletonDecoder?.ClearCaches();
+		RebuildCharacter(reframeCamera: false);
+		_statusLabel.Text = $"Penumbra: {summary}\n{_statusLabel.Text}";
+	}
+
+	private void OnPluginEquipItemRequested(EquipmentItem item)
+	{
+		if (!item.CanBeEquippedBy(_state.Clan, _state.Gender))
+		{
+			_statusLabel.Text = $"'{item.Name}' não é compatível com a raça/gênero atual ({item.RestrictionLabel}).";
 			return;
+		}
+		_state.Equipment[item.Slot] = new EquippedSlotState { Item = item };
+		_glamourPanel.RefreshFromState();
+		RebuildCharacter(reframeCamera: false);
+		_statusLabel.Text = $"Equipado via Penumbra: {item.Name} ({item.Slot.ToDisplayNamePt()})\n{_statusLabel.Text}";
+	}
 
-		var prevClan = _state.Clan;
-		var prevGender = _state.Gender;
+	private void SyncCharacterUiFromState()
+	{
+		if (_catalog is null || _palettes is null) return;
 
-		CharacterPresetService.ApplyToState(preset, _state, _catalog, _palettes);
-
-		// Ensure unlockable hairs are visible if the preset uses one (e.g. Modern Aesthetics)
 		var allHairs = _catalog.GetHairOptions(_state.Clan, _state.Gender);
 		var matchedHair = allHairs.FirstOrDefault(h => h.Id == _state.HairId);
 		if (matchedHair is { IsUnlockable: true } && !_includeUnlockableHairs)
@@ -1831,7 +1943,6 @@ public partial class MainController : Control
 			_flipFacePaintCheck.ButtonPressed = _state.FlipFacePaint;
 			_facePaintModeOption.Select(_state.FacePaintMode == 1 ? 0 : 1);
 
-			// Sync global palettes to imported color indices
 			var eyePal = _palettes.GetEyePalette();
 			_eyePalette.SetPalette(eyePal, _state.EyeColorIndex);
 			_eyeRightPalette.SetPalette(eyePal, _state.EyeRightColorIndex);
@@ -1845,6 +1956,18 @@ public partial class MainController : Control
 		{
 			_suppressEvents = false;
 		}
+	}
+
+	private void ApplyImportedPreset(CharacterPresetInfo preset)
+	{
+		if (_catalog is null || _palettes is null)
+			return;
+
+		var prevClan = _state.Clan;
+		var prevGender = _state.Gender;
+
+		CharacterPresetService.ApplyToState(preset, _state, _catalog, _palettes);
+		SyncCharacterUiFromState();
 
 		var removedItems = (prevClan != _state.Clan || prevGender != _state.Gender)
 			? _glamourPanel.OnCharacterRaceOrGenderChanged()

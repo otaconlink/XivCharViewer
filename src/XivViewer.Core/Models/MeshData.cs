@@ -23,6 +23,10 @@ public sealed class DecodedMaterial
     /// True when FFXIV MTRL ShaderFlags bit 0 (0x01 = HideBackfaces) is set (render with cull_back).
     /// </summary>
     public bool HideBackfaces { get; init; }
+    /// <summary>
+    /// True when FFXIV MTRL ShaderFlags bit 4 (0x10 = EnableTranslucency) is set.
+    /// </summary>
+    public bool EnableTranslucency { get; init; }
     public DecodedTexture? DiffuseTexture { get; init; }
     public DecodedTexture? NormalTexture { get; init; }
     public DecodedTexture? MaskTexture { get; init; }
