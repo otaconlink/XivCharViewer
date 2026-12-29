@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading 'v' (e.g. 0.8.0)"
+        description: "Release version without leading 'v' (e.g. 0.8.1)"
         required: true
-        default: "0.8.0"
+        default: "0.8.1"
 
 permissions:
   contents: write
@@ -122,19 +122,11 @@ jobs:
             *(Versão pronta para executar — não precisa instalar Godot nem .NET SDK.)*
 
             ### What's Changed / Novidades nesta versão
-            - **Brio Poses Integration (Plugins Tab):**
-              - Opt-in collapsible card to browse, import, and export **Brio / Anamnesis (`.pose` v1–v3)** and legacy **CMTool (`.cmp`)** pose files in authentic Model Space.
-              - Supports **Full Pose**, **Body Only**, and **Expression Only** import scopes with independent **Rotation / Position / Scale** component filters, automatic Anamnesis-to-game bone name sanitization, and PC library auto-detection.
-            - **Customize+ Integration & Live Body/Bone Editor (Plugins Tab):**
-              - Opt-in collapsible card supporting PC **Customize+ Profiles** (multi-template merging) and **Templates (`.json` v4–v7)**, plus **100% compatible Base64 GZip v7 clipboard import/export**.
-              - Built-in real-time **Body & Bone Editor** (`Scale XYZ` with uniform link, `Position XYZ`, `Rotation XYZ`, parent-to-child propagation flags, `Mirror L⇄R`, and `.json` template saving) using exact Customize+ Model-Space math without child-scale distortion.
-            - **Complete Armor Sets Selector (Glamour Tab):**
-              - Automatically groups **2,100+ complete/multi-piece armor sets** (role-separated for raid/tomestone gear, race/gender filtered) and equips all matching slots (`Head`, `Body`, `Hands`, `Legs`, `Feet`) in one click.
-            - **Emotes Grouped by Type (Animations Tab):**
-              - Organizes all 250+ playable emotes into **6 categories** (*Social & Greetings*, *Reactions & Emotions*, *Dances*, *Poses & Sitting*, *Combat & Victory*, *Activities & Special*) with both a category filter dropdown and collapsible group headers.
-            - **Armor Rendering & EQP Anti-Clipping Fixes:**
-              - Fixed swapped `atr_hij` (forearm) vs `atr_ude` (upper arm) EQP sleeve hiding so mid-forearm gauntlets (e.g. *Abyssos Gauntlets of Fending*) no longer leave missing upper-arm gaps, and refined `Body`/`Hands` and `Legs`/`Feet` cuff priority.
-              - Honored `.mtrl` `HideBackfaces` on equipment (`ffxiv_gear.gdshader` `cull_back` vs `ffxiv_gear_2sided.gdshader` `cull_disabled`), eliminating coplanar Z-fighting / flickering on double-shell capes, coats, and skirts (e.g. *Abyssos Coat of Scouting*).
+            - **Penumbra Full-Body / `Eqp` Manipulation Compatibility Fix:**
+              - Fixed Penumbra JSON manipulation parsing (`Eqp`, `Eqdp`, `Est`, `Gmp`, `Imc`, and option groups) to accept numeric fields serialized as JSON strings (e.g. `"SetId": "6088"` in TexTools / Penumbra v3 exports) as well as Penumbra v4 enum-flag strings for `Eqp` entries.
+              - Full-body outfit mods that use `Eqp` manipulations (`BodyShowLeg = 0`) now cleanly hide both equipped legs and base smallclothes legs without clipping.
+            - **Documentation & Open-Source Credits Update:**
+              - Updated English, Portuguese (BR), and Japanese READMEs with complete documentation of all features (Glamourer, Penumbra, Brio, Customize+, Complete Armor Sets, Grouped Emotes, Multi-Touch, Xbox Series Controller, 3-Language UI) and direct repository references for all consulted FFXIV open-source plugins.
 
             ### Quick Start / Como usar
             1. Download `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` and extract it to any folder.

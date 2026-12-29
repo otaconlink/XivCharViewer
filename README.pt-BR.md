@@ -20,7 +20,7 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 
 > **Aviso Legal e Modo Somente Leitura**
 >
-> Este repositório **não contém nem distribui** nenhum asset, modelo 3D, textura, animação ou dado proprietário da Square Enix. O aplicativo apenas lê os arquivos `.sqpack` e presets `.dat` da instalação local de *Final Fantasy XIV* que o próprio usuário já possui no PC, sem escrever ou modificar nada na pasta do jogo. Arquivos gerados pelo usuário ficam exclusivamente em pastas locais do usuário (`%AppData%\XivCharViewer\Poses` para poses, `%AppData%\XivCharViewer\Mods` para pacotes `.pmp` importados, `%AppData%\XivCharViewer\settings.json` para preferências e `Imagens\XivCharViewer` para fotos salvas rapidamente).
+> Este repositório **não contém nem distribui** nenhum asset, modelo 3D, textura, animação ou dado proprietário da Square Enix. O aplicativo apenas lê os arquivos `.sqpack` e presets `.dat` da instalação local de *Final Fantasy XIV* que o próprio usuário já possui no PC, sem escrever ou modificar nada na pasta do jogo. Arquivos gerados pelo usuário ficam exclusivamente em pastas locais do usuário (`%AppData%\XivCharViewer\Poses` para poses, `%AppData%\XivCharViewer\Mods` para pacotes `.pmp` importados, `%AppData%\XivCharViewer\CustomizePlus\templates` para templates Customize+, `%AppData%\XivCharViewer\settings.json` para preferências e `Imagens\XivCharViewer` para fotos salvas rapidamente).
 
 ---
 
@@ -99,8 +99,16 @@ Este projeto apoia-se em tecnologias e bibliotecas de código aberto (que mantê
 | **Lumina & Lumina.Excel** | Leitura somente-leitura de arquivos `.sqpack`, tabelas Excel (`Exd`) e assets do FFXIV | MIT | https://github.com/NotAdam/Lumina |
 | **.NET 10 SDK / C#** | Runtime, biblioteca core desacoplada da engine e suíte de testes | MIT | https://github.com/dotnet/runtime |
 
-### Agradecimentos à Comunidade Open Source de FFXIV
-A implementação dos decodificadores próprios em C# (sem depender de modificações no jogo) também foi viabilizada pelo conhecimento técnico documentado publicamente pela comunidade open source de ferramentas de FFXIV, em especial projetos como **Penumbra**, **Glamourer**, **Brio**, **Customize+**, **Anamnesis**, **Ktisis**, **TexTools / xivModdingFramework** e **FFXIVClientStructs** — cujas pesquisas abertas sobre os formatos `.mdl`, `.mtrl`, `.tex`, `human.cmp`, `human.pbd`, `equipmentparameter.eqp`, `.pap`/Havok, `.pose` e presets `FFXIV_CHARA_*.dat` serviram de referência técnica.
+### Plugins Open Source de FFXIV Consultados e Agradecimentos
+A implementação dos decodificadores próprios em C# (somente-leitura, sem alterar o jogo) e das integrações opcionais da aba Plugins foi viabilizada pelo código aberto e documentação técnica mantidos pela comunidade de FFXIV:
+
+| Projeto da Comunidade | Formatos e Compatibilidade Consultados | Repositório |
+| --- | --- | --- |
+| **Penumbra & Penumbra.GameData** | Estrutura `.pmp` v3/v4, empilhamento VFS por prioridade, grupos (`Single`/`Multi`/`Imc`/`Combining`) e manipulações `Eqp`/`Eqdp`/`Imc`/`Est`/`Gmp`/`Atr`/`Shp` | https://github.com/xivdev/Penumbra |
+| **Glamourer** | Presets `.json`, strings Base64 v6, IDs internos de cabelos, Facewear e `/visor` | https://github.com/Ottermandias/Glamourer |
+| **Brio** | Arquivos de pose `.pose` (v1–v3) e `.cmp` legado, transformações em *Model Space* e mapa de ossos do Anamnesis | https://github.com/Etheirys/Brio |
+| **Customize+** | Perfis e Templates (`.json` v4–v7), formato de área de transferência GZip+Base64 v7, escala em *Model Space* e propagação de ossos filhos | https://github.com/Aether-Tools/CustomizePlus |
+| **Anamnesis / Ktisis / FFXIVClientStructs / TexTools** | Documentação dos formatos binários `.mdl`, `.mtrl`, `.tex`, `human.cmp`, `human.pbd`, `.pap`/Havok e `FFXIV_CHARA_*.dat` | https://github.com/aers/FFXIVClientStructs |
 
 ---
 
@@ -122,7 +130,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Tema Aether & Gold, painéis, seletores e modal de recorte
 │       └── Shaders/                 # Shaders PBR (pele, cabelo 1/2-sided, sobrancelhas, olhos, gear, skybox)
 └── tests/
-    └── XivViewer.Core.Tests/        # Suíte de validação (109 testes sobre dados reais do jogo)
+    └── XivViewer.Core.Tests/        # Suíte de validação (111 testes sobre dados reais do jogo)
 ```
 
 ---
@@ -155,7 +163,7 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. (Opcional) Gerar o pacote .zip pronto para Windows x64 localmente
-.\scripts\build-release.ps1 -Version "0.8.0"
+.\scripts\build-release.ps1 -Version "0.8.1"
 ```
 
 Para executar a aplicação pelo editor, abra `src/XivViewer.Godot/project.godot` no **Godot 4.7 (.NET)** e pressione **F5**.
@@ -169,4 +177,4 @@ Para executar a aplicação pelo editor, abra `src/XivViewer.Godot/project.godot
 
 ## Licença
 
-Este projeto é distribuído sob a **[GNU General Public License v3.0](LICENSE)** (`GPL-3.0-only`), garantindo compatibilidade com o ecossistema open source de plugins da comunidade FFXIV (como Glamourer e Penumbra).
+Este projeto é distribuído sob a **[GNU General Public License v3.0](LICENSE)** (`GPL-3.0-only`), garantindo compatibilidade com o ecossistema open source de plugins da comunidade FFXIV (como Glamourer, Penumbra, Brio e Customize+).

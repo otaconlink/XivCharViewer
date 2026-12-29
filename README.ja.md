@@ -20,7 +20,7 @@
 
 > **法的注意および読み取り専用モードについて**
 >
-> 本リポジトリには、株式会社スクウェア・エニックスの著作物である 3D モデル・テクスチャ・アニメーション・データ類は **一切含まれていません**。ユーザーが所有・インストールしているローカルの *FFXIV* の `.sqpack` ファイルやキャラクター保存データ（`.dat`）を読み取るのみで、ゲームフォルダへの書き込みや改変は一切行いません。ユーザーが保存したポーズ（`%AppData%\XivCharViewer\Poses`）、インポートした `.pmp` Mod（`%AppData%\XivCharViewer\Mods`）、設定（`%AppData%\XivCharViewer\settings.json`）、スクリーンショット（`ピクチャ\XivCharViewer`）はユーザーフォルダのみに保存されます。
+> 本リポジトリには、株式会社スクウェア・エニックスの著作物である 3D モデル・テクスチャ・アニメーション・データ類は **一切含まれていません**。ユーザーが所有・インストールしているローカルの *FFXIV* の `.sqpack` ファイルやキャラクター保存データ（`.dat`）を読み取るのみで、ゲームフォルダへの書き込みや改変は一切行いません。ユーザーが保存したポーズ（`%AppData%\XivCharViewer\Poses`）、インポートした `.pmp` Mod（`%AppData%\XivCharViewer\Mods`）、Customize+ テンプレート（`%AppData%\XivCharViewer\CustomizePlus\templates`）、設定（`%AppData%\XivCharViewer\settings.json`）、スクリーンショット（`ピクチャ\XivCharViewer`）はユーザーフォルダのみに保存されます。
 
 ---
 
@@ -99,8 +99,16 @@
 | **Lumina & Lumina.Excel** | `.sqpack`、Excel（`Exd`）テーブルおよびアセットの読み取り専用アクセス | MIT | https://github.com/NotAdam/Lumina |
 | **.NET 10 SDK / C#** | ランタイム、エンジン非依存のコアライブラリおよびテストスイート | MIT | https://github.com/dotnet/runtime |
 
-### FFXIV オープンソースコミュニティへの謝辞
-ゲーム本体を改変せずに読み取り専用の C# デコーダーを実装できたのは、**Penumbra**、**Glamourer**、**Brio**、**Customize+**、**Anamnesis**、**Ktisis**、**TexTools / xivModdingFramework**、**FFXIVClientStructs** をはじめとする FFXIV オープンソースコミュニティによる公開仕様・ファイル形式研究（`.mdl`、`.mtrl`、`.tex`、`human.cmp`、`human.pbd`、`equipmentparameter.eqp`、`.pap`/Havok、`.pose`、`FFXIV_CHARA_*.dat`）の知見のおかげです。
+### 参考にした FFXIV オープンソースプラグイン＆コミュニティへの謝辞
+ゲーム本体を改変せずに読み取り専用の C# デコーダーおよび各プラグイン連携を実装できたのは、以下の FFXIV オープンソースプロジェクトの公開ソースコード・仕様研究のおかげです:
+
+| コミュニティプロジェクト | 参照した仕様・互換機能 | リポジトリ |
+| --- | --- | --- |
+| **Penumbra & Penumbra.GameData** | `.pmp` v3/v4 構造、VFS 優先度スタッキング、オプショングループ（`Single`/`Multi`/`Imc`/`Combining`）、`Eqp`/`Eqdp`/`Imc`/`Est`/`Gmp`/`Atr`/`Shp` メタ操作 | https://github.com/xivdev/Penumbra |
+| **Glamourer** | 保存 `.json` デザイン、Base64 v6 共有文字列、内部髪型 ID、フェイスアクセサリー、`/visor` | https://github.com/Ottermandias/Glamourer |
+| **Brio** | `.pose` (v1〜v3) および旧 `.cmp` ポーズ形式、モデル空間変換、Anamnesis ボーン名マッピング | https://github.com/Etheirys/Brio |
+| **Customize+** | プロファイル＆テンプレート（`.json` v4〜v7）、GZip+Base64 v7 クリップボード形式、モデル空間スケール＆子ボーン継承 | https://github.com/Aether-Tools/CustomizePlus |
+| **Anamnesis / Ktisis / FFXIVClientStructs / TexTools** | `.mdl`・`.mtrl`・`.tex`・`human.cmp`・`human.pbd`・`.pap`/Havok・`FFXIV_CHARA_*.dat` のバイナリ仕様研究 | https://github.com/aers/FFXIVClientStructs |
 
 ---
 
@@ -122,7 +130,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Aether & Gold テーマ・パネル・切り抜きモーダル
 │       └── Shaders/                 # PBR シェーダー（肌・片面/両面髪・眉・瞳・装備・背景）
 └── tests/
-    └── XivViewer.Core.Tests/        # ローカルゲームデータに対する 109 項目の検証テスト
+    └── XivViewer.Core.Tests/        # ローカルゲームデータに対する 111 項目の検証テスト
 ```
 
 ---
@@ -155,7 +163,7 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. （任意）Windows x64 配布用 ZIP をローカルで生成
-.\scripts\build-release.ps1 -Version "0.8.0"
+.\scripts\build-release.ps1 -Version "0.8.1"
 ```
 
 エディターから起動する場合は、**Godot 4.7 (.NET)** で `src/XivViewer.Godot/project.godot` を開いて **F5** を押してください。
@@ -169,4 +177,4 @@ dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 ## ライセンス
 
-本プロジェクトは **[GNU General Public License v3.0](LICENSE)**（`GPL-3.0-only`）の下で公開されており、Glamourer や Penumbra など FFXIV オープンソースプラグインエコシステムとの高い互換性を備えています。
+本プロジェクトは **[GNU General Public License v3.0](LICENSE)**（`GPL-3.0-only`）の下で公開されており、Glamourer・Penumbra・Brio・Customize+ など FFXIV オープンソースプラグインエコシステムとの高い互換性を備えています。

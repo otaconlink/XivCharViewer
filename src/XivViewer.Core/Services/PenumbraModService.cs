@@ -840,9 +840,9 @@ public static class PenumbraModService
         if (string.IsNullOrWhiteSpace(type))
             type = "Single";
 
-        int priority = el.TryGetProperty("Priority", out var pEl) && pEl.TryGetInt32(out int pr) ? pr : 0;
-        int page = el.TryGetProperty("Page", out var pgEl) && pgEl.TryGetInt32(out int pg) ? pg : 0;
-        uint defSettings = el.TryGetProperty("DefaultSettings", out var dEl) && dEl.TryGetUInt32(out uint ds) ? ds : 0u;
+        int priority = TryReadInt32(el, "Priority", out int pr) ? pr : 0;
+        int page = TryReadInt32(el, "Page", out int pg) ? pg : 0;
+        uint defSettings = TryReadUInt32(el, "DefaultSettings", out uint ds) ? ds : 0u;
 
         PenumbraImcGroupSpec? imcSpec = null;
         if (string.Equals(type, "Imc", StringComparison.OrdinalIgnoreCase))
@@ -868,8 +868,8 @@ public static class PenumbraModService
                 if (optEl.ValueKind != JsonValueKind.Object)
                     continue;
 
-                int optPrio = optEl.TryGetProperty("Priority", out var opEl) && opEl.TryGetInt32(out int opr) ? opr : 0;
-                ushort optAttrMask = optEl.TryGetProperty("AttributeMask", out var amEl) && amEl.TryGetUInt16(out ushort am) ? am : (ushort)0;
+                int optPrio = TryReadInt32(optEl, "Priority", out int opr) ? opr : 0;
+                ushort optAttrMask = TryReadUInt16(optEl, "AttributeMask", out ushort am) ? am : (ushort)0;
                 var opt = new PenumbraOptionEntry
                 {
                     Name = GetStringProp(optEl, "Name"),
@@ -918,14 +918,14 @@ public static class PenumbraModService
         if (!string.IsNullOrEmpty(objType) && !string.Equals(objType, "Equipment", StringComparison.OrdinalIgnoreCase))
             return null;
 
-        if (!idEl.TryGetProperty("PrimaryId", out var pidEl) || !pidEl.TryGetUInt16(out ushort primaryId))
+        if (!TryReadUInt16(idEl, "PrimaryId", out ushort primaryId))
             return null;
 
         string slotStr = GetStringProp(idEl, "EquipSlot");
         if (!TryMapPenumbraSlot(slotStr, out EquipmentSlot slot))
             return null;
 
-        int variant = idEl.TryGetProperty("Variant", out var vEl) && vEl.TryGetInt32(out int v) ? v : 1;
+        int variant = TryReadInt32(idEl, "Variant", out int v) ? v : 1;
         bool allVariants = grpEl.TryGetProperty("AllVariants", out var avEl) && avEl.ValueKind == JsonValueKind.True;
         bool onlyAttrs = grpEl.TryGetProperty("OnlyAttributes", out var oaEl) && oaEl.ValueKind == JsonValueKind.True;
 
@@ -933,9 +933,9 @@ public static class PenumbraModService
         ushort defAttrMask = 0x03FF;
         if (grpEl.TryGetProperty("DefaultEntry", out var defEl) && defEl.ValueKind == JsonValueKind.Object)
         {
-            if (defEl.TryGetProperty("MaterialId", out var mEl) && mEl.TryGetInt32(out int mid) && mid > 0)
+            if (TryReadInt32(defEl, "MaterialId", out int mid) && mid > 0)
                 defMatId = mid;
-            if (defEl.TryGetProperty("AttributeMask", out var amEl) && amEl.TryGetUInt16(out ushort am))
+            if (TryReadUInt16(defEl, "AttributeMask", out ushort am))
                 defAttrMask = am;
         }
 
@@ -1031,8 +1031,8 @@ public static class PenumbraModService
                     string raceStr = GetStringProp(payload, "Race");
                     string genderStr = GetStringProp(payload, "Gender");
                     string slotStr = GetStringProp(payload, "Slot");
-                    if (payload.TryGetProperty("SetId", out var setEl) && setEl.TryGetInt32(out int setId) &&
-                        payload.TryGetProperty("Entry", out var entryEl) && entryEl.TryGetInt32(out int entryBits) &&
+                    if (TryReadInt32(payload, "SetId", out int setId) &&
+                        TryReadInt32(payload, "Entry", out int entryBits) &&
                         TryMapPenumbraRaceCode(raceStr, genderStr, out int raceCode) &&
                         TryMapPenumbraSlot(slotStr, out EquipmentSlot slot))
                     {
@@ -1062,8 +1062,8 @@ public static class PenumbraModService
                     string raceStr = GetStringProp(payload, "Race");
                     string genderStr = GetStringProp(payload, "Gender");
                     string slotStr = GetStringProp(payload, "Slot");
-                    if (payload.TryGetProperty("SetId", out var setEl) && setEl.TryGetInt32(out int setId) &&
-                        payload.TryGetProperty("Entry", out var entryEl) && entryEl.TryGetUInt16(out ushort skelId) &&
+                    if (TryReadInt32(payload, "SetId", out int setId) &&
+                        TryReadUInt16(payload, "Entry", out ushort skelId) &&
                         TryMapPenumbraRaceCode(raceStr, genderStr, out int raceCode) &&
                         TryMapPenumbraSlot(slotStr, out EquipmentSlot slot))
                     {
@@ -1072,24 +1072,24 @@ public static class PenumbraModService
                 }
                 else if (string.Equals(mType, "Gmp", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (payload.TryGetProperty("SetId", out var setEl) && setEl.TryGetUInt16(out ushort setId) &&
+                    if (TryReadUInt16(payload, "SetId", out ushort setId) &&
                         payload.TryGetProperty("Entry", out var gmpEl) && gmpEl.ValueKind == JsonValueKind.Object)
                     {
                         bool enabled = gmpEl.TryGetProperty("Enabled", out var enEl) && enEl.ValueKind == JsonValueKind.True;
                         bool animated = gmpEl.TryGetProperty("Animated", out var anEl) && anEl.ValueKind == JsonValueKind.True;
-                        ushort rotA = gmpEl.TryGetProperty("RotationA", out var raEl) && raEl.TryGetUInt16(out ushort ra) ? ra : (ushort)0;
-                        ushort rotB = gmpEl.TryGetProperty("RotationB", out var rbEl) && rbEl.TryGetUInt16(out ushort rb) ? rb : (ushort)0;
-                        ushort rotC = gmpEl.TryGetProperty("RotationC", out var rcEl) && rcEl.TryGetUInt16(out ushort rc) ? rc : (ushort)0;
-                        byte unkA = gmpEl.TryGetProperty("UnknownA", out var uaEl) && uaEl.TryGetByte(out byte ua) ? ua : (byte)0;
-                        byte unkB = gmpEl.TryGetProperty("UnknownB", out var ubEl) && ubEl.TryGetByte(out byte ub) ? ub : (byte)0;
+                        ushort rotA = TryReadUInt16(gmpEl, "RotationA", out ushort ra) ? ra : (ushort)0;
+                        ushort rotB = TryReadUInt16(gmpEl, "RotationB", out ushort rb) ? rb : (ushort)0;
+                        ushort rotC = TryReadUInt16(gmpEl, "RotationC", out ushort rc) ? rc : (ushort)0;
+                        byte unkA = TryReadByte(gmpEl, "UnknownA", out byte ua) ? ua : (byte)0;
+                        byte unkB = TryReadByte(gmpEl, "UnknownB", out byte ub) ? ub : (byte)0;
                         gmpOut.Add(new PenumbraGmpManipulation(setId, new GmpEntry(enabled, animated, rotA, rotB, rotC, unkA, unkB)));
                     }
                 }
                 else if (string.Equals(mType, "Eqp", StringComparison.OrdinalIgnoreCase))
                 {
                     string slotStr = GetStringProp(payload, "Slot");
-                    if (payload.TryGetProperty("SetId", out var setEl) && setEl.TryGetInt32(out int setId) &&
-                        payload.TryGetProperty("Entry", out var entryEl) && entryEl.TryGetUInt64(out ulong entryBits) &&
+                    if (TryReadInt32(payload, "SetId", out int setId) &&
+                        TryReadEqpEntry(payload, "Entry", out ulong entryBits) &&
                         TryMapPenumbraSlot(slotStr, out EquipmentSlot slot))
                     {
                         eqpOut.Add(new PenumbraEqpManipulation((ushort)setId, slot, entryBits));
@@ -1100,13 +1100,13 @@ public static class PenumbraModService
                     string objType = GetStringProp(payload, "ObjectType");
                     string slotStr = GetStringProp(payload, "EquipSlot");
                     if ((string.IsNullOrEmpty(objType) || string.Equals(objType, "Equipment", StringComparison.OrdinalIgnoreCase)) &&
-                        payload.TryGetProperty("PrimaryId", out var pidEl) && pidEl.TryGetUInt16(out ushort pid) &&
+                        TryReadUInt16(payload, "PrimaryId", out ushort pid) &&
                         TryMapPenumbraSlot(slotStr, out EquipmentSlot slot) &&
                         payload.TryGetProperty("Entry", out var imcEntry) && imcEntry.ValueKind == JsonValueKind.Object)
                     {
-                        int variant = payload.TryGetProperty("Variant", out var vEl) && vEl.TryGetInt32(out int v) ? v : 1;
-                        int matId = imcEntry.TryGetProperty("MaterialId", out var mIdEl) && mIdEl.TryGetInt32(out int mid) ? mid : 1;
-                        ushort attrMask = imcEntry.TryGetProperty("AttributeMask", out var amEl) && amEl.TryGetUInt16(out ushort am) ? am : (ushort)0x03FF;
+                        int variant = TryReadInt32(payload, "Variant", out int v) ? v : 1;
+                        int matId = TryReadInt32(imcEntry, "MaterialId", out int mid) ? mid : 1;
+                        ushort attrMask = TryReadUInt16(imcEntry, "AttributeMask", out ushort am) ? am : (ushort)0x03FF;
                         imcOut.Add(new PenumbraImcOverride(pid, slot, variant, OnlyAttributes: false, matId, attrMask));
                     }
                 }
@@ -1156,4 +1156,59 @@ public static class PenumbraModService
         => obj.TryGetProperty(propName, out var el) && el.ValueKind == JsonValueKind.String
             ? el.GetString() ?? string.Empty
             : string.Empty;
+
+    private static bool TryReadInt32(JsonElement obj, string propName, out int value)
+    {
+        value = 0;
+        if (!obj.TryGetProperty(propName, out var el)) return false;
+        if (el.ValueKind == JsonValueKind.Number) return el.TryGetInt32(out value);
+        if (el.ValueKind == JsonValueKind.String) return int.TryParse(el.GetString()?.Trim(), out value);
+        return false;
+    }
+
+    private static bool TryReadUInt16(JsonElement obj, string propName, out ushort value)
+    {
+        value = 0;
+        if (!obj.TryGetProperty(propName, out var el)) return false;
+        if (el.ValueKind == JsonValueKind.Number) return el.TryGetUInt16(out value);
+        if (el.ValueKind == JsonValueKind.String) return ushort.TryParse(el.GetString()?.Trim(), out value);
+        return false;
+    }
+
+    private static bool TryReadUInt32(JsonElement obj, string propName, out uint value)
+    {
+        value = 0;
+        if (!obj.TryGetProperty(propName, out var el)) return false;
+        if (el.ValueKind == JsonValueKind.Number) return el.TryGetUInt32(out value);
+        if (el.ValueKind == JsonValueKind.String) return uint.TryParse(el.GetString()?.Trim(), out value);
+        return false;
+    }
+
+    private static bool TryReadByte(JsonElement obj, string propName, out byte value)
+    {
+        value = 0;
+        if (!obj.TryGetProperty(propName, out var el)) return false;
+        if (el.ValueKind == JsonValueKind.Number) return el.TryGetByte(out value);
+        if (el.ValueKind == JsonValueKind.String) return byte.TryParse(el.GetString()?.Trim(), out value);
+        return false;
+    }
+
+    private static bool TryReadEqpEntry(JsonElement obj, string propName, out ulong value)
+    {
+        value = 0;
+        if (!obj.TryGetProperty(propName, out var el)) return false;
+        if (el.ValueKind == JsonValueKind.Number) return el.TryGetUInt64(out value);
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            string? s = el.GetString()?.Trim();
+            if (string.IsNullOrEmpty(s)) return false;
+            if (ulong.TryParse(s, out value)) return true;
+            if (Enum.TryParse<EqpService.EqpFlags>(s, ignoreCase: true, out var flags))
+            {
+                value = (ulong)flags;
+                return true;
+            }
+        }
+        return false;
+    }
 }

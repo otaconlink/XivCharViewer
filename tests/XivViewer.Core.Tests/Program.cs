@@ -808,4 +808,52 @@ var scoutBodyMesh = scoutParts.FirstOrDefault(p => p.PartSlot == "Gear_Body")?.M
 Assert(scoutBodyMesh?.Material?.HideBackfaces == true,
     "Abyssos Coat of Scouting material exposes HideBackfaces=true (prevents coplanar cape/lining Z-fighting)");
 
+// 20. Penumbra string-encoded SetId ("6088") & Entry in Eqp manipulation hiding Legs (BodyShowLeg = 0)
+string tmpStrEqpDir = Path.Combine(Path.GetTempPath(), $"XivStrEqp_{Guid.NewGuid():N}");
+try
+{
+    Directory.CreateDirectory(tmpStrEqpDir);
+    File.WriteAllText(Path.Combine(tmpStrEqpDir, "meta.json"),
+        """{ "FileVersion": 3, "Name": "StringSetIdEqpTest", "Version": "1.0.0" }""");
+    File.WriteAllText(Path.Combine(tmpStrEqpDir, "default_mod.json"),
+        """
+        {
+          "Version": 0,
+          "Manipulations": [
+            {
+              "Type": "Eqp",
+              "Manipulation": {
+                "Entry": 32259,
+                "SetId": "6088",
+                "Slot": "Body"
+              }
+            }
+          ]
+        }
+        """);
+    var strMod = PenumbraModService.LoadModFromDirectory(tmpStrEqpDir);
+    Assert(strMod is not null && strMod.DefaultEqpManipulations.Count == 1 &&
+           strMod.DefaultEqpManipulations[0].SetId == 6088 &&
+           strMod.DefaultEqpManipulations[0].EntryBits == 32259UL,
+        "Penumbra Eqp manipulation parses string-typed SetId (\"6088\") cleanly");
+
+    var strVfs = PenumbraModService.BuildVfsState([strMod!], [strMod!.FolderName]);
+    game.SetModOverrides(strVfs);
+    var body6088 = equipment.GetItemsByModel(6088, EquipmentSlot.Body).FirstOrDefault();
+    if (body6088 is not null)
+    {
+        var st6088 = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female };
+        st6088.Equipment[EquipmentSlot.Body].Item = body6088;
+        var parts6088 = modelDec.DecodeCharacter(st6088, equipment);
+        bool hasAnyLegs = parts6088.Any(p => p.PartSlot is "Gear_Legs" or "Body_dwn");
+        Assert(!hasAnyLegs,
+            "Penumbra Eqp Entry=32259 (0x7E03, BodyShowLeg=0) with string SetId hides Legs & smallclothes cleanly");
+    }
+    game.ClearModOverrides();
+}
+finally
+{
+    if (Directory.Exists(tmpStrEqpDir)) Directory.Delete(tmpStrEqpDir, recursive: true);
+}
+
 Console.WriteLine($"\nALL {passed} CHECKS PASSED!");
