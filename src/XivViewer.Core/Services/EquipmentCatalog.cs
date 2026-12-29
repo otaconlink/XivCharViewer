@@ -26,10 +26,29 @@ public sealed class EquipmentCatalog
     private readonly Dictionary<ushort, FacewearItem> _facewearById = new();
     private readonly Dictionary<(EquipmentSlot Slot, uint ItemId), EquipmentItem> _itemsById = new();
     private readonly List<EquipmentSet> _sets = new();
+    private readonly Dictionary<AccessorySlot, List<AccessoryItem>> _accessoriesBySlot = new()
+    {
+        [AccessorySlot.Ears] = new(),
+        [AccessorySlot.Neck] = new(),
+        [AccessorySlot.Wrists] = new(),
+        [AccessorySlot.RingRight] = new(),
+        [AccessorySlot.RingLeft] = new()
+    };
+    private readonly List<WeaponItem> _mainHandWeapons = new();
+    private readonly List<WeaponItem> _offHandWeapons = new();
+    private readonly List<string> _mainHandCategories = new();
+    private readonly List<string> _offHandCategories = new();
+    private readonly List<FashionAccessoryItem> _fashionAccessories = new();
+    private readonly Dictionary<ushort, FashionAccessoryItem> _fashionById = new();
     private readonly Dictionary<ushort, ImcFile?> _imcCache = new();
+    private readonly Dictionary<string, ImcFile?> _genericImcCache = new(StringComparer.OrdinalIgnoreCase);
     private bool _loaded;
 
-    public void ClearImcCache() => _imcCache.Clear();
+    public void ClearImcCache()
+    {
+        _imcCache.Clear();
+        _genericImcCache.Clear();
+    }
 
     public EquipmentCatalog(GameDataService data)
     {
@@ -45,6 +64,7 @@ public sealed class EquipmentCatalog
         LoadItems();
         BuildEquipmentSets();
         LoadFacewear();
+        LoadFashionAccessories();
         _loaded = true;
     }
 
@@ -251,6 +271,220 @@ public sealed class EquipmentCatalog
         return startsWith.Take(maxResults).ToList();
     }
 
+    // === ACCESSORIES (Earrings, Necklace, Bracelets, Rings) ===
+    public int GetAccessoryCount(AccessorySlot slot)
+    {
+        EnsureLoaded();
+        return _accessoriesBySlot[slot].Count;
+    }
+
+    public List<AccessoryItem> SearchAccessories(
+        AccessorySlot slot,
+        string? query,
+        int maxResults = 60,
+        XivClan? filterClan = null,
+        XivGender? filterGender = null,
+        bool onlyCompatible = true)
+    {
+        EnsureLoaded();
+        var list = _accessoriesBySlot[slot];
+        bool applyFilter = onlyCompatible && filterClan.HasValue && filterGender.HasValue;
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            if (!applyFilter)
+                return list.Take(maxResults).ToList();
+
+            var res = new List<AccessoryItem>(maxResults);
+            foreach (var item in list)
+            {
+                if (item.CanBeEquippedBy(filterClan!.Value, filterGender!.Value))
+                {
+                    res.Add(item);
+                    if (res.Count >= maxResults) break;
+                }
+            }
+            return res;
+        }
+
+        string q = query.Trim();
+        var starts = new List<AccessoryItem>();
+        var contains = new List<AccessoryItem>();
+        foreach (var item in list)
+        {
+            if (applyFilter && !item.CanBeEquippedBy(filterClan!.Value, filterGender!.Value))
+                continue;
+            if (item.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+                starts.Add(item);
+            else if (item.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                contains.Add(item);
+        }
+        starts.AddRange(contains);
+        return starts.Take(maxResults).ToList();
+    }
+
+    // === WEAPONS (Main Hand & Off Hand / Shields) ===
+    public int GetWeaponCount(bool offHand)
+    {
+        EnsureLoaded();
+        return offHand ? _offHandWeapons.Count : _mainHandWeapons.Count;
+    }
+
+    public IReadOnlyList<string> GetWeaponCategories(bool offHand)
+    {
+        EnsureLoaded();
+        return offHand ? _offHandCategories : _mainHandCategories;
+    }
+
+    public List<WeaponItem> SearchWeapons(
+        bool offHand,
+        string? query,
+        string? categoryFilter = null,
+        int maxResults = 60,
+        XivClan? filterClan = null,
+        XivGender? filterGender = null,
+        bool onlyCompatible = true)
+    {
+        EnsureLoaded();
+        var list = offHand ? _offHandWeapons : _mainHandWeapons;
+        bool applyFilter = onlyCompatible && filterClan.HasValue && filterGender.HasValue;
+        bool hasCat = !string.IsNullOrWhiteSpace(categoryFilter);
+
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            var res = new List<WeaponItem>(maxResults);
+            foreach (var w in list)
+            {
+                if (hasCat && !w.CategoryName.Equals(categoryFilter, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (applyFilter && !w.CanBeEquippedBy(filterClan!.Value, filterGender!.Value))
+                    continue;
+                res.Add(w);
+                if (res.Count >= maxResults) break;
+            }
+            return res;
+        }
+
+        string q = query.Trim();
+        var starts = new List<WeaponItem>();
+        var contains = new List<WeaponItem>();
+        foreach (var w in list)
+        {
+            if (hasCat && !w.CategoryName.Equals(categoryFilter, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (applyFilter && !w.CanBeEquippedBy(filterClan!.Value, filterGender!.Value))
+                continue;
+            if (w.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+                starts.Add(w);
+            else if (w.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                     w.CategoryName.Contains(q, StringComparison.OrdinalIgnoreCase))
+                contains.Add(w);
+        }
+        starts.AddRange(contains);
+        return starts.Take(maxResults).ToList();
+    }
+
+    // === FASHION ACCESSORIES (Ornament sheet: Wings, Parasols, Backpacks, etc.) ===
+    public int GetFashionAccessoryCount()
+    {
+        EnsureLoaded();
+        return _fashionAccessories.Count;
+    }
+
+    public FashionAccessoryItem? GetFashionAccessoryById(ushort ornamentId)
+    {
+        if (ornamentId == 0) return null;
+        EnsureLoaded();
+        return _fashionById.TryGetValue(ornamentId, out var item) ? item : null;
+    }
+
+    public List<FashionAccessoryItem> SearchFashionAccessories(string? query, int maxResults = 80)
+    {
+        EnsureLoaded();
+        if (string.IsNullOrWhiteSpace(query))
+            return _fashionAccessories.Take(maxResults).ToList();
+
+        string q = query.Trim();
+        var starts = new List<FashionAccessoryItem>();
+        var contains = new List<FashionAccessoryItem>();
+        foreach (var f in _fashionAccessories)
+        {
+            if (f.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+                starts.Add(f);
+            else if (f.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                contains.Add(f);
+        }
+        starts.AddRange(contains);
+        return starts.Take(maxResults).ToList();
+    }
+
+    public (int MaterialVariant, ushort AttributeMask) ResolveAccessoryVariantInfo(ushort modelId, AccessorySlot slot, ushort variantId)
+        => ResolveGenericImc($"chara/accessory/a{modelId:D4}/a{modelId:D4}.imc", slot.ToImcPartIndex(), variantId);
+
+    public (int MaterialVariant, ushort AttributeMask) ResolveWeaponVariantInfo(ushort weaponId, ushort bodyId, ushort variantId)
+    {
+        var info = ResolveWeaponImcInfo(weaponId, bodyId, variantId);
+        return (info.MaterialVariant, info.AttributeMask);
+    }
+
+    public (int MaterialVariant, ushort AttributeMask, ushort VfxId) ResolveWeaponImcInfo(ushort weaponId, ushort bodyId, ushort variantId)
+        => ResolveGenericImcWithVfx($"chara/weapon/w{weaponId:D4}/obj/body/b{bodyId:D4}/b{bodyId:D4}.imc", 0, variantId);
+
+    public (int MaterialVariant, ushort AttributeMask) ResolveOrnamentVariantInfo(ushort modelId, ushort bodyId, ushort variantId)
+        => ResolveGenericImc($"chara/monster/m{modelId:D4}/obj/body/b{bodyId:D4}/b{bodyId:D4}.imc", 0, variantId);
+
+    private (int MaterialVariant, ushort AttributeMask) ResolveGenericImc(string imcPath, int partIdx, ushort variantId)
+    {
+        var info = ResolveGenericImcWithVfx(imcPath, partIdx, variantId);
+        return (info.MaterialVariant, info.AttributeMask);
+    }
+
+    private (int MaterialVariant, ushort AttributeMask, ushort VfxId) ResolveGenericImcWithVfx(string imcPath, int partIdx, ushort variantId)
+    {
+        if (!_genericImcCache.TryGetValue(imcPath, out var imc))
+        {
+            imc = _data.FileExists(imcPath) ? _data.GetFile<ImcFile>(imcPath) : null;
+            _genericImcCache[imcPath] = imc;
+        }
+
+        int resolvedMat = Math.Max(1, (int)variantId);
+        ushort resolvedMask = 0x03FF;
+        ushort resolvedVfx = 0;
+
+        if (imc is not null)
+        {
+            try
+            {
+                var part = imc.GetPart(partIdx);
+                var def = part.DefaultVariant;
+                if (part.Variants is { Length: > 0 })
+                {
+                    int idx = variantId > 0 ? variantId - 1 : 0;
+                    if (idx >= part.Variants.Length) idx = 0;
+                    var entry = part.Variants[idx];
+                    bool entryValid = entry.MaterialId > 0 || entry.AttributeMask != 0 || entry.VfxId > 0;
+                    resolvedMat = entry.MaterialId > 0 ? entry.MaterialId : (def.MaterialId > 0 ? def.MaterialId : 1);
+                    resolvedMask = entryValid ? entry.AttributeMask : def.AttributeMask;
+                    resolvedVfx = entry.VfxId > 0 ? entry.VfxId : def.VfxId;
+                }
+                else
+                {
+                    resolvedMat = def.MaterialId > 0 ? def.MaterialId : 1;
+                    resolvedMask = def.AttributeMask != 0 ? def.AttributeMask : (ushort)0x03FF;
+                    resolvedVfx = def.VfxId;
+                }
+            }
+            catch
+            {
+                resolvedMat = Math.Max(1, (int)variantId);
+                resolvedMask = 0x03FF;
+                resolvedVfx = 0;
+            }
+        }
+
+        return (resolvedMat, resolvedMask, resolvedVfx);
+    }
+
     /// <summary>
     /// Resolves an equipment item's IMC MaterialId (v0001, v0002, ...) and 10-bit AttributeMask
     /// (controlling atr_mv/tv/gv/dv/sv_a..j submesh visibility) for its slot and variant.
@@ -372,6 +606,15 @@ public sealed class EquipmentCatalog
     {
         foreach (var list in _itemsBySlot.Values)
             list.Clear();
+        foreach (var list in _accessoriesBySlot.Values)
+            list.Clear();
+        _mainHandWeapons.Clear();
+        _offHandWeapons.Clear();
+        _mainHandCategories.Clear();
+        _offHandCategories.Clear();
+
+        var mhCats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ohCats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var sheet = _data.GetExcelSheet<Item>();
         if (sheet is null)
@@ -382,39 +625,113 @@ public sealed class EquipmentCatalog
             if (row.ModelMain == 0)
                 continue;
 
-            var slot = MapSlotCategory(row.EquipSlotCategory.RowId);
-            if (slot is null)
-                continue;
-
+            uint catId = row.EquipSlotCategory.RowId;
             var name = row.Name.ToString();
             if (string.IsNullOrWhiteSpace(name))
                 continue;
 
-            ushort modelId = (ushort)(row.ModelMain & 0xFFFF);
-            ushort variantId = (ushort)((row.ModelMain >> 16) & 0xFFFF);
-            if (modelId == 0)
+            // 1. Armor equipment (Head, Body, Hands, Legs, Feet)
+            var slot = MapSlotCategory(catId);
+            if (slot is not null)
+            {
+                ushort modelId = (ushort)(row.ModelMain & 0xFFFF);
+                ushort variantId = (ushort)((row.ModelMain >> 16) & 0xFFFF);
+                if (modelId == 0)
+                    continue;
+
+                var (allowedFlags, restrLabel) = ResolveRestriction(row.EquipRestriction.ValueNullable);
+
+                var eqItem = new EquipmentItem(
+                    row.RowId,
+                    name,
+                    row.Icon,
+                    slot.Value,
+                    modelId,
+                    variantId,
+                    row.DyeCount,
+                    row.LevelEquip,
+                    allowedFlags,
+                    restrLabel);
+                _itemsBySlot[slot.Value].Add(eqItem);
+                _itemsById[(slot.Value, row.RowId)] = eqItem;
                 continue;
+            }
 
-            var (allowedFlags, restrLabel) = ResolveRestriction(row.EquipRestriction.ValueNullable);
+            // 2. Accessories (9=Ears, 10=Neck, 11=Wrists, 12=Rings L/R)
+            if (catId is 9 or 10 or 11 or 12)
+            {
+                ushort accId = (ushort)(row.ModelMain & 0xFFFF);
+                ushort varId = (ushort)((row.ModelMain >> 16) & 0xFFFF);
+                if (accId == 0) continue;
+                var (allowedFlags, restrLabel) = ResolveRestriction(row.EquipRestriction.ValueNullable);
 
-            var eqItem = new EquipmentItem(
-                row.RowId,
-                name,
-                row.Icon,
-                slot.Value,
-                modelId,
-                variantId,
-                row.DyeCount,
-                row.LevelEquip,
-                allowedFlags,
-                restrLabel);
-            _itemsBySlot[slot.Value].Add(eqItem);
-            _itemsById[(slot.Value, row.RowId)] = eqItem;
+                if (catId == 12)
+                {
+                    _accessoriesBySlot[AccessorySlot.RingRight].Add(new AccessoryItem(
+                        row.RowId, name, row.Icon, AccessorySlot.RingRight, accId, varId, row.DyeCount, row.LevelEquip, allowedFlags, restrLabel));
+                    _accessoriesBySlot[AccessorySlot.RingLeft].Add(new AccessoryItem(
+                        row.RowId, name, row.Icon, AccessorySlot.RingLeft, accId, varId, row.DyeCount, row.LevelEquip, allowedFlags, restrLabel));
+                }
+                else
+                {
+                    var accSlot = catId switch
+                    {
+                        9 => AccessorySlot.Ears,
+                        10 => AccessorySlot.Neck,
+                        _ => AccessorySlot.Wrists
+                    };
+                    _accessoriesBySlot[accSlot].Add(new AccessoryItem(
+                        row.RowId, name, row.Icon, accSlot, accId, varId, row.DyeCount, row.LevelEquip, allowedFlags, restrLabel));
+                }
+                continue;
+            }
+
+            // 3. Weapons & Shields (1=1H MainHand, 2=OffHand/Shield, 13=2H/Dual MainHand, 14=MH or OH)
+            if (catId is 1 or 2 or 13 or 14)
+            {
+                ushort wid = (ushort)(row.ModelMain & 0xFFFF);
+                ushort bid = (ushort)((row.ModelMain >> 16) & 0xFFFF);
+                ushort vid = (ushort)((row.ModelMain >> 32) & 0xFFFF);
+                if (wid == 0 || bid == 0) continue;
+
+                ushort swid = (ushort)(row.ModelSub & 0xFFFF);
+                ushort sbid = (ushort)((row.ModelSub >> 16) & 0xFFFF);
+                ushort svid = (ushort)((row.ModelSub >> 32) & 0xFFFF);
+
+                string catName = row.ItemUICategory.ValueNullable?.Name.ToString() ?? string.Empty;
+                bool isShield = row.ItemUICategory.RowId == 11 || catName.Contains("Shield", StringComparison.OrdinalIgnoreCase);
+                bool isOffOnly = catId == 2;
+                bool isTwoHanded = catId == 13;
+                var (allowedFlags, restrLabel) = ResolveRestriction(row.EquipRestriction.ValueNullable);
+
+                var weapon = new WeaponItem(
+                    row.RowId, name, row.Icon, catName, isOffOnly, isTwoHanded, isShield,
+                    wid, bid, vid == 0 ? (ushort)1 : vid,
+                    swid, sbid, svid == 0 ? (ushort)1 : svid,
+                    row.DyeCount, row.LevelEquip, allowedFlags, restrLabel);
+
+                if (catId is 1 or 13 or 14)
+                {
+                    _mainHandWeapons.Add(weapon);
+                    if (!string.IsNullOrWhiteSpace(catName)) mhCats.Add(catName);
+                }
+                if (catId is 2 or 14)
+                {
+                    _offHandWeapons.Add(weapon);
+                    if (!string.IsNullOrWhiteSpace(catName)) ohCats.Add(catName);
+                }
+            }
         }
 
         // Sort alphabetically for clean browsing
         foreach (var list in _itemsBySlot.Values)
             list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        foreach (var list in _accessoriesBySlot.Values)
+            list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        _mainHandWeapons.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        _offHandWeapons.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        _mainHandCategories.AddRange(mhCats.OrderBy(c => c, StringComparer.OrdinalIgnoreCase));
+        _offHandCategories.AddRange(ohCats.OrderBy(c => c, StringComparer.OrdinalIgnoreCase));
     }
 
     private static readonly string[] RoleSuffixes =
@@ -599,6 +916,49 @@ public sealed class EquipmentCatalog
         }
 
         _facewear.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void LoadFashionAccessories()
+    {
+        _fashionAccessories.Clear();
+        _fashionById.Clear();
+
+        var ornSheet = _data.GetExcelSheet<Ornament>();
+        var mcSheet = _data.GetExcelSheet<ModelChara>();
+        if (ornSheet is null || mcSheet is null)
+            return;
+
+        foreach (var row in ornSheet)
+        {
+            if (row.RowId == 0 || row.Model == 0)
+                continue;
+
+            var name = row.Singular.ToString();
+            if (string.IsNullOrWhiteSpace(name))
+                continue;
+
+            var mc = mcSheet.GetRowOrDefault(row.Model);
+            if (!mc.HasValue || mc.Value.Model == 0)
+                continue;
+
+            ushort modelId = mc.Value.Model;
+            ushort bodyId = mc.Value.Base == 0 ? (ushort)1 : mc.Value.Base;
+            ushort variantId = mc.Value.Variant == 0 ? (ushort)1 : mc.Value.Variant;
+
+            var item = new FashionAccessoryItem(
+                (ushort)row.RowId,
+                name,
+                row.Icon,
+                modelId,
+                bodyId,
+                variantId,
+                row.AttachmentPoint);
+
+            _fashionAccessories.Add(item);
+            _fashionById[item.OrnamentId] = item;
+        }
+
+        _fashionAccessories.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
     }
 
     private static (EquipRestrictionFlags Flags, string Label) ResolveRestriction(EquipRaceCategory? erc)

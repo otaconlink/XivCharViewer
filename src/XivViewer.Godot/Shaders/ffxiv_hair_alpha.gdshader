@@ -50,11 +50,17 @@ void fragment() {
         : 0.0;
     vec3 base_hair = mix(hair_color.rgb, highlight_color.rgb, hl_weight);
 
-    // On _etc_a, darken eyelashes (mask.b > 0.65) to crisp dark lash charcoal while keeping eyebrows hair-colored
-    if (is_eyelash_or_brow && has_mask_tex) {
-        float lash_mask = smoothstep(0.58, 0.80, mask_sample.b);
-        vec3 dark_lash = base_hair * 0.14 + vec3(0.012, 0.010, 0.010);
-        base_hair = mix(base_hair, dark_lash, lash_mask);
+    // On _etc_a (FFXIV hair.shpk with 0xB7FA33E2 = 0.30):
+    // - Upper UV half (UV.y < 0.50) = Eyelashes -> crisp dark charcoal-black lash color
+    // - Lower UV half (UV.y >= 0.50) = Eyebrows -> darkened/muted hair shade (~0.36x) matching in-game FFXIV!
+    if (is_eyelash_or_brow) {
+        float uv_lash = 1.0 - smoothstep(0.45, 0.53, UV.y);
+        float mask_lash = has_mask_tex ? smoothstep(0.58, 0.80, mask_sample.b) : 0.0;
+        float lash_mask = max(uv_lash, mask_lash);
+
+        vec3 dark_brow = base_hair * 0.36 + vec3(0.010, 0.008, 0.008);
+        vec3 dark_lash = base_hair * 0.06 + vec3(0.010, 0.009, 0.010);
+        base_hair = mix(dark_brow, dark_lash, lash_mask);
     }
 
     float strand_ao = has_mask_tex ? mask_sample.r : 0.70;

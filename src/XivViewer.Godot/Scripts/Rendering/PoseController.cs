@@ -13,18 +13,69 @@ namespace XivViewer.Godot.Rendering;
 public sealed partial class PoseController : Node
 {
     public event Action<float, float>? PlaybackTimeUpdated;
+    public event Action<bool>? WeaponsVisibilityChanged;
+    public event Action<SkillVfxInfo, float>? SkillVfxTriggered;
+    public event Action<float>? SkillVfxProgressed;
+    public event Action? SkillVfxCleared;
+    public event Action? AnimationStopped;
+
+    private sealed class WeaponAnimState
+    {
+        public required WeaponRigHandle Rig { get; init; }
+        public DecodedAnimation? IdleAnim { get; set; }
+        public DecodedAnimation? ActionAnim { get; set; }
+        public float Time { get; set; }
+        public bool LoopAction { get; set; }
+    }
 
     private Skeleton3D? _skel3D;
     private XivSkeleton? _targetSkel;
     private XivSkeleton? _sourceSkel;
     private SkeletonDecoder? _skeletonDecoder;
+    private HavokSplineDecoder? _splineDecoder;
+    private readonly List<WeaponAnimState> _weaponAnimStates = new();
+    private SkillVfxInfo? _activeSkillVfx;
+    private bool _isOneShot;
+    private float _pendingWeaponSwitchTime = -1f;
+    private Action? _pendingWeaponSwitchCallback;
 
     private DecodedAnimation? _activeAnim;
+    private DecodedAnimation? _defaultIdleAnim;
+    private DecodedAnimation? _defaultIdleIntroAnim;
+    private DecodedAnimation? _defaultIdleFallbackFacial;
+    private Dictionary<string, DecodedAnimation>? _defaultIdleTimedFacial;
+    private DecodedAnimation? _defaultIdleIntroFallbackFacial;
+    private Dictionary<string, DecodedAnimation>? _defaultIdleIntroTimedFacial;
+    private XivSkeleton? _defaultIdleSourceSkel;
+    private float _defaultIdleTime;
+    private bool _playingDefaultIdleIntro;
+
+    // Smooth bone-pose crossfade buffer (used when cycling /cpose e.g. Pose 2 -> Pose 3 directly without snapping back to Pose 1!)
+    private Vector3[]? _blendFromPos;
+    private Quaternion[]? _blendFromRot;
+    private Vector3[]? _blendFromScale;
+    private float _blendElapsed;
+    private float _blendDuration;
+
     private DecodedAnimation? _emoteFacialAnim;
+    private Dictionary<string, DecodedAnimation>? _timedFacialClips;
+    private DecodedAnimation? _nextLoopAnim;
+    private DecodedAnimation? _nextLoopFallbackFacial;
+    private Dictionary<string, DecodedAnimation>? _nextLoopTimedFacial;
+    private SkillVfxInfo? _nextLoopSkillVfx;
+    private Action? _onTransitionToLoop;
     private DecodedAnimation? _manualFacialAnim;
     private DecodedAnimation? _blinkAnim;
     private DecodedAnimation? _tailIdleAnim;
     private float _tailIdleTime;
+
+    private static readonly HashSet<string> AnimatedPositionBones = new(StringComparer.Ordinal)
+    {
+        "n_hara", "n_root",
+        "n_buki_r", "n_buki_l", "n_buki_tate_r", "n_buki_tate_l",
+        "j_buki_kosi_l", "j_buki_kosi_r", "j_buki_sebo_l", "j_buki_sebo_r",
+        "n_throw"
+    };
 
     private readonly Dictionary<string, Vector3> _manualEulerDeg = new(StringComparer.Ordinal);
     private Vector3 _bustScale = Vector3.One;
@@ -73,6 +124,7 @@ public sealed partial class PoseController : Node
     public float CurrentTime { get; private set; }
     public float Duration => _activeAnim?.Duration ?? 0f;
     public string? ActiveEmoteName => _activeAnim?.Name;
+    public bool AreWeaponsHiddenByEmote { get; private set; }
     public string? ActiveBrioPoseName => _activeBrioPose?.Name;
     public bool CustomizePlusEnabled => _customizePlusEnabled;
     public int CustomizePlusEditedCount => _customizeBones.Values.Count(b => b.IsEdited());
@@ -82,6 +134,69 @@ public sealed partial class PoseController : Node
         _bustScale = bustScale;
         _tailOrEarScale = Mathf.Clamp(tailOrEarScale, 0.5f, 1.8f);
         ApplyCurrentPose();
+    }
+
+    /// <summary>
+    /// Sets the background default idle posture (null = Creator Rest A-Pose; non-null = official FFXIV
+    /// in-game standing / battle / sit / lie idle + /cpose loop with optional smooth intro transition,
+    /// synchronized facial expressions, and live skeleton crossfading from the previous pose).
+    /// Plays automatically whenever no emote or Brio static pose is active.
+    /// </summary>
+    public void SetDefaultIdleAnimation(
+        DecodedAnimation? loopAnim,
+        DecodedAnimation? introAnim = null,
+        DecodedAnimation? fallbackFacial = null,
+        Dictionary<string, DecodedAnimation>? timedFacial = null,
+        DecodedAnimation? introFallbackFacial = null,
+        Dictionary<string, DecodedAnimation>? introTimedFacial = null,
+        float crossfadeSeconds = 0.0f)
+    {
+        if (crossfadeSeconds > 0.01f && _skel3D is not null && _targetSkel is not null && _targetSkel.Bones.Count > 0)
+            SnapshotCurrentSkeletonForBlend(crossfadeSeconds);
+        else
+            ClearBlendSnapshot();
+
+        _defaultIdleAnim = loopAnim;
+        _defaultIdleIntroAnim = introAnim;
+        _defaultIdleFallbackFacial = fallbackFacial;
+        _defaultIdleTimedFacial = timedFacial;
+        _defaultIdleIntroFallbackFacial = introFallbackFacial;
+        _defaultIdleIntroTimedFacial = introTimedFacial;
+        _playingDefaultIdleIntro = introAnim is not null;
+        _defaultIdleTime = 0f;
+        var first = introAnim ?? loopAnim;
+        _defaultIdleSourceSkel = first is not null
+            ? (_skeletonDecoder?.GetBaseSkeleton(first.SourceRaceCode) ?? _targetSkel)
+            : null;
+        ApplyCurrentPose();
+    }
+
+    private void SnapshotCurrentSkeletonForBlend(float durationSeconds)
+    {
+        if (_skel3D is null || _targetSkel is null || _targetSkel.Bones.Count == 0)
+            return;
+
+        int n = _targetSkel.Bones.Count;
+        _blendFromPos = new Vector3[n];
+        _blendFromRot = new Quaternion[n];
+        _blendFromScale = new Vector3[n];
+        for (int i = 0; i < n; i++)
+        {
+            _blendFromPos[i] = _skel3D.GetBonePosePosition(i);
+            _blendFromRot[i] = _skel3D.GetBonePoseRotation(i).Normalized();
+            _blendFromScale[i] = _skel3D.GetBonePoseScale(i);
+        }
+        _blendElapsed = 0f;
+        _blendDuration = MathF.Max(0.05f, durationSeconds);
+    }
+
+    private void ClearBlendSnapshot()
+    {
+        _blendFromPos = null;
+        _blendFromRot = null;
+        _blendFromScale = null;
+        _blendElapsed = 0f;
+        _blendDuration = 0f;
     }
 
     /// <summary>
@@ -109,6 +224,7 @@ public sealed partial class PoseController : Node
         _skeletonDecoder = skeletonDecoder;
         _blinkAnim = blinkAnim;
         _tailIdleAnim = tailIdleAnim;
+        ClearBlendSnapshot();
         BuildSkeletonHierarchyCache();
         ApplyCurrentPose();
     }
@@ -127,6 +243,8 @@ public sealed partial class PoseController : Node
             IsPlaying = false;
             _activeAnim = null;
             _emoteFacialAnim = null;
+            _timedFacialClips = null;
+            ClearQueuedLoop();
             CurrentTime = 0f;
             PlaybackTimeUpdated?.Invoke(0f, 0f);
         }
@@ -223,16 +341,164 @@ public sealed partial class PoseController : Node
         return copy;
     }
 
-    public void PlayAnimation(DecodedAnimation anim, DecodedAnimation? linkedFacialAnim = null)
+    /// <summary>
+    /// Binds animated weapon skeletons (e.g. Arcanist/SMN/SCH Grimoires, Bows, AST Globes, Reaper Scythes,
+    /// Gunblades, Pictomancer Brushes, Sage Nouliths) and initializes their drawn/sheathed idle or draw/sheathe transition clips.
+    /// </summary>
+    public void BindWeaponRigs(
+        IReadOnlyList<WeaponRigHandle> rigs,
+        HavokSplineDecoder? splineDecoder,
+        bool playTransition = false)
     {
+        _splineDecoder = splineDecoder;
+        _weaponAnimStates.Clear();
+
+        foreach (var rig in rigs)
+        {
+            if (!GodotObject.IsInstanceValid(rig.Skeleton3D))
+                continue;
+
+            var st = new WeaponAnimState { Rig = rig };
+            if (splineDecoder is not null)
+            {
+                string idleClip = rig.IsSheathed ? "cbnw_id0" : "cbbw_id0";
+                st.IdleAnim = splineDecoder.DecodeWeaponClip(
+                    rig.WeaponModelId, rig.WeaponBodyId, idleClip, rig.FallbackWeaponModelId);
+
+                if (playTransition)
+                {
+                    string transClip = rig.IsSheathed ? "cbbw_deact" : "cbbw_activ";
+                    st.ActionAnim = splineDecoder.DecodeWeaponClip(
+                        rig.WeaponModelId, rig.WeaponBodyId, transClip, rig.FallbackWeaponModelId);
+                    st.LoopAction = false;
+                }
+            }
+            _weaponAnimStates.Add(st);
+        }
+
+        ApplyWeaponPoses();
+    }
+
+    /// <summary>
+    /// Updates each animated weapon rig's idle clip (cbbw_id0 drawn vs cbnw_id0 sheathed) and optionally
+    /// triggers a one-shot weapon transition clip (cbbw_activ / cbbw_deact) right at the hand-off moment.
+    /// </summary>
+    public void UpdateWeaponRigSheathedState(bool sheathed, string? transitionClip = null)
+    {
+        if (_splineDecoder is null)
+            return;
+
+        foreach (var wst in _weaponAnimStates)
+        {
+            string idleClip = sheathed ? "cbnw_id0" : "cbbw_id0";
+            wst.IdleAnim = _splineDecoder.DecodeWeaponClip(
+                wst.Rig.WeaponModelId, wst.Rig.WeaponBodyId, idleClip, wst.Rig.FallbackWeaponModelId);
+
+            if (!string.IsNullOrWhiteSpace(transitionClip))
+            {
+                wst.ActionAnim = _splineDecoder.DecodeWeaponClip(
+                    wst.Rig.WeaponModelId, wst.Rig.WeaponBodyId, transitionClip, wst.Rig.FallbackWeaponModelId);
+                wst.LoopAction = false;
+                wst.Time = 0f;
+            }
+        }
+
+        ApplyWeaponPoses();
+    }
+
+    public void PlayAnimation(
+        DecodedAnimation anim,
+        DecodedAnimation? linkedFacialAnim = null,
+        bool keepWeaponsVisible = false,
+        string? weaponClipName = null,
+        SkillVfxInfo? skillVfx = null,
+        bool oneShot = false,
+        float weaponSwitchTime = -1f,
+        Action? onWeaponSwitch = null,
+        Dictionary<string, DecodedAnimation>? timedFacialClips = null,
+        DecodedAnimation? nextLoopAnim = null,
+        DecodedAnimation? nextLoopFallbackFacial = null,
+        Dictionary<string, DecodedAnimation>? nextLoopTimedFacial = null,
+        SkillVfxInfo? nextLoopSkillVfx = null,
+        Action? onTransitionToLoop = null)
+    {
+        FlushPendingWeaponSwitch();
+        ClearQueuedLoop();
+        ClearBlendSnapshot();
+
         _activeAnim = anim;
         _emoteFacialAnim = linkedFacialAnim;
+        _timedFacialClips = timedFacialClips;
+        _nextLoopAnim = nextLoopAnim;
+        _nextLoopFallbackFacial = nextLoopFallbackFacial;
+        _nextLoopTimedFacial = nextLoopTimedFacial;
+        _nextLoopSkillVfx = nextLoopSkillVfx;
+        _onTransitionToLoop = onTransitionToLoop;
         _sourceSkel = _skeletonDecoder?.GetBaseSkeleton(anim.SourceRaceCode) ?? _targetSkel;
+        _activeSkillVfx = skillVfx;
+        _isOneShot = oneShot;
+        _pendingWeaponSwitchTime = weaponSwitchTime;
+        _pendingWeaponSwitchCallback = onWeaponSwitch;
         CurrentTime = 0f;
         _facialTime = 0f;
         IsPlaying = true;
+        AreWeaponsHiddenByEmote = !keepWeaponsVisible;
+        WeaponsVisibilityChanged?.Invoke(keepWeaponsVisible);
+
+        // Sync weapon animations (only override right away when there isn't a delayed mid-clip hand-off!)
+        if (onWeaponSwitch is null)
+        {
+            foreach (var wst in _weaponAnimStates)
+            {
+                wst.Time = 0f;
+                wst.ActionAnim = null;
+                wst.LoopAction = !oneShot && Loop;
+
+                if (keepWeaponsVisible && _splineDecoder is not null)
+                {
+                    DecodedAnimation? wepAnim = null;
+                    if (!string.IsNullOrWhiteSpace(weaponClipName))
+                    {
+                        wepAnim = _splineDecoder.DecodeWeaponClip(
+                            wst.Rig.WeaponModelId, wst.Rig.WeaponBodyId, weaponClipName, wst.Rig.FallbackWeaponModelId);
+                    }
+                    if (wepAnim is null && !wst.Rig.IsSheathed)
+                    {
+                        wepAnim = _splineDecoder.DecodeWeaponClip(
+                            wst.Rig.WeaponModelId, wst.Rig.WeaponBodyId, "cbbw_id0", wst.Rig.FallbackWeaponModelId);
+                    }
+                    wst.ActionAnim = wepAnim;
+                }
+            }
+        }
+
+        if (skillVfx is not null)
+            SkillVfxTriggered?.Invoke(skillVfx, anim.Duration);
+        else
+            SkillVfxCleared?.Invoke();
+
         ApplyCurrentPose();
+        ApplyWeaponPoses();
         PlaybackTimeUpdated?.Invoke(CurrentTime, Duration);
+    }
+
+    private void FlushPendingWeaponSwitch()
+    {
+        if (_pendingWeaponSwitchCallback is { } cb)
+        {
+            _pendingWeaponSwitchCallback = null;
+            _pendingWeaponSwitchTime = -1f;
+            cb.Invoke();
+        }
+    }
+
+    private void ClearQueuedLoop()
+    {
+        _nextLoopAnim = null;
+        _nextLoopFallbackFacial = null;
+        _nextLoopTimedFacial = null;
+        _nextLoopSkillVfx = null;
+        _onTransitionToLoop = null;
     }
 
     /// <summary>
@@ -253,12 +519,30 @@ public sealed partial class PoseController : Node
 
     public void StopAnimation()
     {
+        FlushPendingWeaponSwitch();
+        ClearQueuedLoop();
+        ClearBlendSnapshot();
         _activeAnim = null;
         _emoteFacialAnim = null;
+        _timedFacialClips = null;
+        _activeSkillVfx = null;
+        _isOneShot = false;
         IsPlaying = false;
         CurrentTime = 0f;
         _facialTime = 0f;
+        AreWeaponsHiddenByEmote = false;
+        WeaponsVisibilityChanged?.Invoke(true);
+        SkillVfxCleared?.Invoke();
+        AnimationStopped?.Invoke();
+
+        foreach (var wst in _weaponAnimStates)
+        {
+            wst.ActionAnim = null;
+            wst.Time = 0f;
+        }
+
         ApplyCurrentPose();
+        ApplyWeaponPoses();
         PlaybackTimeUpdated?.Invoke(0f, 0f);
     }
 
@@ -336,19 +620,90 @@ public sealed partial class PoseController : Node
         if (IsPlaying && _activeAnim is not null)
         {
             CurrentTime += dt * PlaybackSpeed;
+
+            // Fire scheduled draw/sheathe weapon hand-off at the exact frame the arm reaches the sheath/hilt!
+            if (_pendingWeaponSwitchCallback is not null && CurrentTime >= _pendingWeaponSwitchTime)
+                FlushPendingWeaponSwitch();
+
             if (CurrentTime >= _activeAnim.Duration)
             {
-                if (Loop && _activeAnim.Duration > 0.001f)
+                FlushPendingWeaponSwitch();
+                if (_nextLoopAnim is not null)
+                {
+                    // Seamless transition from *_start intro (e.g. /bouquet kneeling, /devourtaco start) into *_loop!
+                    var loopAnim = _nextLoopAnim;
+                    var loopFallbackFace = _nextLoopFallbackFacial;
+                    var loopTimedFace = _nextLoopTimedFacial;
+                    var loopVfx = _nextLoopSkillVfx;
+                    var loopCb = _onTransitionToLoop;
+                    ClearQueuedLoop();
+
+                    _activeAnim = loopAnim;
+                    _emoteFacialAnim = loopFallbackFace;
+                    _timedFacialClips = loopTimedFace;
+                    _sourceSkel = _skeletonDecoder?.GetBaseSkeleton(loopAnim.SourceRaceCode) ?? _targetSkel;
+                    CurrentTime = 0f;
+                    _facialTime = 0f;
+                    loopCb?.Invoke();
+
+                    if (loopVfx is not null)
+                    {
+                        _activeSkillVfx = loopVfx;
+                        SkillVfxTriggered?.Invoke(loopVfx, loopAnim.Duration);
+                    }
+                    else if (_activeSkillVfx is not null)
+                    {
+                        _activeSkillVfx = null;
+                        SkillVfxCleared?.Invoke();
+                    }
+                }
+                else if (!_isOneShot && Loop && _activeAnim.Duration > 0.001f)
+                {
                     CurrentTime %= _activeAnim.Duration;
+                    if (_activeSkillVfx is not null)
+                        SkillVfxTriggered?.Invoke(_activeSkillVfx, _activeAnim.Duration);
+                }
                 else
                 {
                     CurrentTime = _activeAnim.Duration;
                     IsPlaying = false;
+                    if (_isOneShot)
+                    {
+                        _activeAnim = null;
+                        _isOneShot = false;
+                        CurrentTime = 0f;
+                    }
                 }
             }
             _facialTime = CurrentTime;
             needsApply = true;
             PlaybackTimeUpdated?.Invoke(CurrentTime, Duration);
+
+            if (_activeSkillVfx is not null && _activeAnim is { Duration: > 0.001f })
+                SkillVfxProgressed?.Invoke(CurrentTime / _activeAnim.Duration);
+        }
+        else if (_activeAnim is null && _activeBrioPose is null &&
+                 (_defaultIdleIntroAnim is not null || _defaultIdleAnim is not null))
+        {
+            var idleClip = _playingDefaultIdleIntro ? _defaultIdleIntroAnim : _defaultIdleAnim;
+            if (idleClip is not null && idleClip.Duration > 0.001f)
+            {
+                _defaultIdleTime += dt;
+                if (_defaultIdleTime >= idleClip.Duration)
+                {
+                    if (_playingDefaultIdleIntro && _defaultIdleAnim is not null)
+                    {
+                        _playingDefaultIdleIntro = false;
+                        _defaultIdleTime = 0f;
+                        _defaultIdleSourceSkel = _skeletonDecoder?.GetBaseSkeleton(_defaultIdleAnim.SourceRaceCode) ?? _targetSkel;
+                    }
+                    else
+                    {
+                        _defaultIdleTime %= idleClip.Duration;
+                    }
+                }
+                needsApply = true;
+            }
         }
         else if (_manualFacialAnim is not null && _manualFacialAnim.NumFrames > 2)
         {
@@ -358,8 +713,16 @@ public sealed partial class PoseController : Node
             needsApply = true;
         }
 
+        if (_blendDuration > 0f)
+        {
+            _blendElapsed += dt;
+            if (_blendElapsed >= _blendDuration)
+                ClearBlendSnapshot();
+            needsApply = true;
+        }
+
         // Subtle periodic natural eye blink (cfxb_blink1) when no facial expression overrides eyelids
-        if (AutoBlink && _blinkAnim is not null && (ActiveFacialAnim is null || ActiveFacialAnim.Tracks.Count == 0))
+        if (AutoBlink && _blinkAnim is not null && !HasActiveFacialOverride())
         {
             if (!_isBlinking)
             {
@@ -390,9 +753,10 @@ public sealed partial class PoseController : Node
             needsApply = true;
         }
 
-        // Subtle natural idle tail sway (Miqo'te, Au Ra, Hrothgar) when active emote doesn't drive tail bones
+        // Subtle natural idle tail sway (Miqo'te, Au Ra, Hrothgar) when active emote/idle doesn't drive tail bones
+        var activeBodyForTail = _activeAnim ?? (_activeBrioPose is null ? (_playingDefaultIdleIntro ? _defaultIdleIntroAnim : _defaultIdleAnim) : null);
         if (_tailIdleAnim is not null && _tailIdleAnim.Duration > 0.01f &&
-            (_activeAnim is null || !_activeAnim.Tracks.ContainsKey("n_sippo_a")))
+            (activeBodyForTail is null || !activeBodyForTail.Tracks.ContainsKey("n_sippo_a")))
         {
             _tailIdleTime = (_tailIdleTime + dt * 0.85f) % _tailIdleAnim.Duration;
             needsApply = true;
@@ -408,9 +772,124 @@ public sealed partial class PoseController : Node
 
         if (needsApply)
             ApplyCurrentPose();
+
+        // Advance animated weapon skeletons (Grimoire pages opening/closing, Bow flex, AST rings, Sage Nouliths, etc.)
+        if (_weaponAnimStates.Count > 0)
+        {
+            bool anyWeaponAdvanced = false;
+            foreach (var wst in _weaponAnimStates)
+            {
+                var clip = wst.ActionAnim ?? wst.IdleAnim;
+                if (clip is null || clip.Duration <= 0.001f)
+                    continue;
+
+                wst.Time += dt * PlaybackSpeed;
+                if (wst.ActionAnim is not null && wst.Time >= clip.Duration)
+                {
+                    if (wst.LoopAction && Loop && IsPlaying)
+                        wst.Time %= clip.Duration;
+                    else
+                    {
+                        // Transition smoothly from one-shot draw/sheathe/skill clip back into weapon idle clip!
+                        wst.ActionAnim = null;
+                        wst.Time = 0f;
+                    }
+                }
+                else if (wst.ActionAnim is null && clip.Duration > 0.001f)
+                {
+                    wst.Time %= clip.Duration;
+                }
+                anyWeaponAdvanced = true;
+            }
+
+            if (anyWeaponAdvanced)
+                ApplyWeaponPoses();
+        }
+    }
+
+    private void ApplyWeaponPoses()
+    {
+        foreach (var wst in _weaponAnimStates)
+        {
+            var skel3D = wst.Rig.Skeleton3D;
+            var xivSkel = wst.Rig.XivSkeleton;
+            if (!GodotObject.IsInstanceValid(skel3D))
+                continue;
+
+            skel3D.ResetBonePoses();
+            var clip = wst.ActionAnim ?? wst.IdleAnim;
+            if (clip is null || clip.NumFrames <= 0)
+                continue;
+
+            SampleFrames(clip, wst.Time, loop: wst.ActionAnim is null, out int f0, out int f1, out float t);
+
+            foreach (var (boneName, track) in clip.Tracks)
+            {
+                int boneIdx = xivSkel.FindBone(boneName);
+                if (boneIdx < 0)
+                    continue;
+
+                if (track.HasRotation)
+                {
+                    var rot = SampleRotation(track, f0, f1, t);
+                    if (clip.IsAdditive)
+                        skel3D.SetBonePoseRotation(boneIdx, (skel3D.GetBonePoseRotation(boneIdx) * rot).Normalized());
+                    else
+                        skel3D.SetBonePoseRotation(boneIdx, rot);
+                }
+
+                if (track.HasPosition)
+                {
+                    var p = System.Numerics.Vector3.Lerp(track.Positions[f0], track.Positions[f1], t);
+                    skel3D.SetBonePosePosition(boneIdx, new Vector3(p.X, p.Y, p.Z));
+                }
+
+                if (track.HasScale)
+                {
+                    var s = System.Numerics.Vector3.Lerp(track.Scales[f0], track.Scales[f1], t);
+                    skel3D.SetBonePoseScale(boneIdx, new Vector3(s.X, s.Y, s.Z));
+                }
+            }
+        }
     }
 
     private DecodedAnimation? ActiveFacialAnim => _manualFacialAnim ?? _emoteFacialAnim;
+
+    private bool HasActiveFacialOverride()
+    {
+        if (_manualFacialAnim is not null)
+            return _manualFacialAnim.Tracks.Count > 0;
+
+        var (bodyAnim, bodyTime, timedClips, fallbackClip) = GetActiveAutoFacialContext();
+        if (bodyAnim is { FacialCues.Count: > 0 } && timedClips is { Count: > 0 })
+        {
+            foreach (var cue in bodyAnim.FacialCues)
+            {
+                if (bodyTime >= cue.StartTime && bodyTime <= cue.StartTime + cue.Duration &&
+                    timedClips.ContainsKey(cue.ClipName))
+                    return true;
+            }
+            return false;
+        }
+
+        return fallbackClip is { Tracks.Count: > 0 };
+    }
+
+    private (DecodedAnimation? BodyAnim, float BodyTime, Dictionary<string, DecodedAnimation>? TimedClips, DecodedAnimation? FallbackClip) GetActiveAutoFacialContext()
+    {
+        if (_activeAnim is not null)
+            return (_activeAnim, CurrentTime, _timedFacialClips, _emoteFacialAnim);
+
+        if (_activeBrioPose is null)
+        {
+            if (_playingDefaultIdleIntro && _defaultIdleIntroAnim is not null)
+                return (_defaultIdleIntroAnim, _defaultIdleTime, _defaultIdleIntroTimedFacial, _defaultIdleIntroFallbackFacial);
+            if (_defaultIdleAnim is not null)
+                return (_defaultIdleAnim, _defaultIdleTime, _defaultIdleTimedFacial, _defaultIdleFallbackFacial);
+        }
+
+        return (null, 0f, null, null);
+    }
 
     public void ApplyCurrentPose()
     {
@@ -419,16 +898,26 @@ public sealed partial class PoseController : Node
 
         _skel3D.ResetBonePoses();
 
-        // 1. Apply active Body Emote keyframes (with smooth frame interpolation & root-height retargeting)
-        if (_activeAnim is not null && _activeAnim.NumFrames > 0)
+        // 1. Apply active Body Emote (or background In-Game Default Idle / /cpose when no emote is playing!)
+        DecodedAnimation? bodyAnim = _activeAnim;
+        float bodyTime = CurrentTime;
+        XivSkeleton? bodySrcSkel = _sourceSkel;
+        if (bodyAnim is null && _activeBrioPose is null)
         {
-            SampleFrames(_activeAnim, CurrentTime, loop: false, out int f0, out int f1, out float t);
+            bodyAnim = _playingDefaultIdleIntro ? _defaultIdleIntroAnim : _defaultIdleAnim;
+            bodyTime = _defaultIdleTime;
+            bodySrcSkel = _defaultIdleSourceSkel ?? _targetSkel;
+        }
 
-            float srcHaraY = GetHaraHeight(_sourceSkel);
+        if (bodyAnim is not null && bodyAnim.NumFrames > 0)
+        {
+            SampleFrames(bodyAnim, bodyTime, loop: false, out int f0, out int f1, out float t);
+
+            float srcHaraY = GetHaraHeight(bodySrcSkel);
             float dstHaraY = GetHaraHeight(_targetSkel);
             float heightRatio = srcHaraY > 0.05f ? dstHaraY / srcHaraY : 1f;
 
-            foreach (var (boneName, track) in _activeAnim.Tracks)
+            foreach (var (boneName, track) in bodyAnim.Tracks)
             {
                 int boneIdx = _targetSkel.FindBone(boneName);
                 if (boneIdx < 0)
@@ -437,7 +926,7 @@ public sealed partial class PoseController : Node
                 if (track.HasRotation)
                 {
                     var rot = SampleRotation(track, f0, f1, t);
-                    if (_activeAnim.IsAdditive)
+                    if (bodyAnim.IsAdditive)
                     {
                         var baseRot = _skel3D.GetBonePoseRotation(boneIdx);
                         _skel3D.SetBonePoseRotation(boneIdx, (baseRot * rot).Normalized());
@@ -448,33 +937,46 @@ public sealed partial class PoseController : Node
                     }
                 }
 
-                // Retarget root/waist translation (n_hara / n_root) relative to skeleton height
-                // so characters of any height (Lalafell..Roegadyn) stay cleanly grounded!
-                if (track.HasPosition && (boneName == "n_hara" || boneName == "n_root"))
+                // Retarget root/waist (n_hara / n_root) AND weapon/prop attachment bones (n_buki_r, n_buki_l, n_throw, j_buki_*)
+                // relative to skeleton height so characters of any height stay grounded AND emote props (Bouquet, Taco, Mug, Pizza)
+                // sit in their exact animated position between the character's hands!
+                if (track.HasPosition && AnimatedPositionBones.Contains(boneName))
                 {
                     var p0 = track.Positions[f0];
                     var p1 = track.Positions[f1];
                     var animPos = System.Numerics.Vector3.Lerp(p0, p1, t);
 
                     var dstRest = _targetSkel.Bones[boneIdx].LocalPos;
-                    int srcIdx = _sourceSkel?.FindBone(boneName) ?? -1;
-                    var srcRest = srcIdx >= 0 ? _sourceSkel!.Bones[srcIdx].LocalPos : dstRest;
+                    int srcIdx = bodySrcSkel?.FindBone(boneName) ?? -1;
+                    var srcRest = srcIdx >= 0 ? bodySrcSkel!.Bones[srcIdx].LocalPos : dstRest;
 
                     var delta = (animPos - srcRest) * heightRatio;
                     var finalPos = dstRest + delta;
                     _skel3D.SetBonePosePosition(boneIdx, new Vector3(finalPos.X, finalPos.Y, finalPos.Z));
                 }
+
+                if (track.HasScale && boneName != "n_hara" && boneName != "n_root" && AnimatedPositionBones.Contains(boneName))
+                {
+                    var s = System.Numerics.Vector3.Lerp(track.Scales[f0], track.Scales[f1], t);
+                    if (float.IsFinite(s.X) && float.IsFinite(s.Y) && float.IsFinite(s.Z))
+                    {
+                        _skel3D.SetBonePoseScale(boneIdx, new Vector3(
+                            MathF.Max(0.001f, s.X),
+                            MathF.Max(0.001f, s.Y),
+                            MathF.Max(0.001f, s.Z)));
+                    }
+                }
             }
         }
 
         // 1b. Natural racial hanging tail curve & gentle sway (from resident/idle.pap cbnm_id0)
-        // Applied whenever no active emote drives n_sippo_* bones (prevents stiff straight-back bind-pose tail!)
+        // Applied whenever no active emote/idle drives n_sippo_* bones (prevents stiff straight-back bind-pose tail!)
         if (_tailIdleAnim is not null && _tailIdleAnim.NumFrames > 0)
         {
             SampleFrames(_tailIdleAnim, _tailIdleTime, loop: true, out int tf0, out int tf1, out float tt);
             foreach (var (boneName, track) in _tailIdleAnim.Tracks)
             {
-                if (_activeAnim is not null && _activeAnim.Tracks.ContainsKey(boneName))
+                if (bodyAnim is not null && bodyAnim.Tracks.ContainsKey(boneName))
                     continue;
                 int boneIdx = _targetSkel.FindBone(boneName);
                 if (boneIdx < 0)
@@ -484,20 +986,64 @@ public sealed partial class PoseController : Node
             }
         }
 
-        // 2. Layer active Facial Expression (additive delta on j_f_* & j_ago bones!)
-        var facial = ActiveFacialAnim;
-        if (facial is not null && facial.NumFrames > 0)
+        // 2. Layer active Facial Expression (manual override, timed C010 cues, or single linked clip — for BOTH Emotes AND In-Game Idle / /cpose!)
+        if (_manualFacialAnim is not null)
         {
-            // Short 2-frame pose clips (like smile/cheer) hold their final expression pose;
-            // longer multi-frame facial clips animate in sync with _facialTime!
-            float sampleTime = facial.NumFrames <= 2
-                ? facial.Duration
-                : MathF.Min(_facialTime, facial.Duration);
-            ApplyFacialLayer(facial, sampleTime);
+            if (_manualFacialAnim.NumFrames > 0)
+            {
+                float sampleTime = _manualFacialAnim.NumFrames <= 2
+                    ? _manualFacialAnim.Duration
+                    : MathF.Min(_facialTime, _manualFacialAnim.Duration);
+                ApplyFacialLayer(_manualFacialAnim, sampleTime, weight: 1.0f);
+            }
         }
-        else if (_isBlinking && _blinkAnim is not null)
+        else
         {
-            ApplyFacialLayer(_blinkAnim, _blinkPlaybackTime);
+            var (faceBodyAnim, faceBodyTime, faceTimedClips, faceFallbackClip) = GetActiveAutoFacialContext();
+            if (faceBodyAnim is { FacialCues.Count: > 0 } && faceTimedClips is { Count: > 0 })
+            {
+                bool isLoopingBody = (_activeAnim is not null && Loop && !_isOneShot && _nextLoopAnim is null)
+                                  || (_activeAnim is null && !_playingDefaultIdleIntro);
+                bool anyCueApplied = ApplyTimedFacialCues(
+                    faceBodyAnim.FacialCues,
+                    faceTimedClips,
+                    faceBodyTime,
+                    faceBodyAnim.Duration,
+                    isLoopingBody);
+                if (!anyCueApplied && _isBlinking && _blinkAnim is not null)
+                    ApplyFacialLayer(_blinkAnim, _blinkPlaybackTime, weight: 1.0f);
+            }
+            else if (faceFallbackClip is not null && faceFallbackClip.NumFrames > 0)
+            {
+                float sampleTime = faceFallbackClip.NumFrames <= 2
+                    ? faceFallbackClip.Duration
+                    : (faceFallbackClip.Duration > 0.001f ? faceBodyTime % faceFallbackClip.Duration : 0f);
+                ApplyFacialLayer(faceFallbackClip, sampleTime, weight: 1.0f);
+            }
+            else if (_isBlinking && _blinkAnim is not null)
+            {
+                ApplyFacialLayer(_blinkAnim, _blinkPlaybackTime, weight: 1.0f);
+            }
+        }
+
+        // 2a. Smooth pose-to-pose crossfade (e.g. /cpose 2 -> 3 transitions directly between poses without snapping back to Pose 1!)
+        if (_blendDuration > 0f && _blendFromPos is not null && _blendFromRot is not null && _blendFromScale is not null &&
+            _blendFromRot.Length == _targetSkel.Bones.Count)
+        {
+            float alpha = Mathf.Clamp(_blendElapsed / _blendDuration, 0f, 1f);
+            float eased = alpha * alpha * (3f - 2f * alpha);
+            for (int i = 0; i < _targetSkel.Bones.Count; i++)
+            {
+                var toPos = _skel3D.GetBonePosePosition(i);
+                var toRot = _skel3D.GetBonePoseRotation(i).Normalized();
+                var toScale = _skel3D.GetBonePoseScale(i);
+                var fromRot = _blendFromRot[i];
+                if (fromRot.Dot(toRot) < 0f) toRot = -toRot;
+
+                _skel3D.SetBonePosePosition(i, _blendFromPos[i].Lerp(toPos, eased));
+                _skel3D.SetBonePoseRotation(i, fromRot.Slerp(toRot, eased).Normalized());
+                _skel3D.SetBonePoseScale(i, _blendFromScale[i].Lerp(toScale, eased));
+            }
         }
 
         // 2b. Apply Headgear /visor hinge rotations on j_ex_met_va / vb / vc (local +Z axis per GMP degrees)
@@ -849,9 +1395,84 @@ public sealed partial class PoseController : Node
         Mathf.Abs(b.Y) > 1e-5f ? a.Y / b.Y : a.Y,
         Mathf.Abs(b.Z) > 1e-5f ? a.Z / b.Z : a.Z);
 
-    private void ApplyFacialLayer(DecodedAnimation facial, float timeSec)
+    private bool ApplyTimedFacialCues(
+        List<FacialCue> cues,
+        Dictionary<string, DecodedAnimation> clips,
+        float timeSec,
+        float animDuration,
+        bool isLooping)
     {
-        if (_skel3D is null || _targetSkel is null)
+        // Collect all cues active at timeSec (FFXIV overlaps adjacent C010 cues by ~10 frames for crossfades)
+        var active = new List<(FacialCue Cue, DecodedAnimation Clip, float Weight)>(4);
+        float weightSum = 0f;
+
+        foreach (var cue in cues)
+        {
+            if (timeSec < cue.StartTime || timeSec > cue.StartTime + cue.Duration)
+                continue;
+            if (!clips.TryGetValue(cue.ClipName, out var clip) || clip.NumFrames <= 0)
+                continue;
+
+            float elapsed = timeSec - cue.StartTime;
+            float remain = (cue.StartTime + cue.Duration) - timeSec;
+            // Smooth relaxed crossfade for pose expressions (e.g. drinking/smiling overlaps by ~0.33s in FFXIV),
+            // and subtle edge feathering for motion clips that already envelope smoothly from 0 -> peak -> 0.
+            float fade = clip.NumFrames <= 2
+                ? MathF.Min(0.32f, cue.Duration * 0.35f)
+                : MathF.Min(0.06f, cue.Duration * 0.15f);
+
+            // On looping animations (e.g. sleeping / battle /cpose / bouquet loop), cues anchored to the
+            // very start or end of the loop stay continuously held across the loop seam without blinking!
+            bool holdStart = isLooping && cue.StartTime <= 0.05f;
+            bool holdEnd = isLooping && animDuration > 0.05f && (cue.StartTime + cue.Duration) >= animDuration - 0.08f;
+
+            float w = 1.0f;
+            if (fade > 0.005f)
+            {
+                if (!holdStart && elapsed < fade) w = MathF.Min(w, elapsed / fade);
+                if (!holdEnd && remain < fade) w = MathF.Min(w, remain / fade);
+            }
+            // Smoothstep easing for natural facial transitions
+            w = w * w * (3f - 2f * w);
+            if (w <= 0.001f)
+                continue;
+
+            active.Add((cue, clip, w));
+            weightSum += w;
+        }
+
+        if (active.Count == 0)
+            return false;
+
+        // Normalize overlapping weights only if sum exceeds 1.0 so crossfades never double-exaggerate the face
+        float norm = weightSum > 1.0f ? (1.0f / weightSum) : 1.0f;
+        foreach (var (cue, clip, rawW) in active)
+        {
+            float w = rawW * norm;
+            float elapsed = MathF.Max(0f, timeSec - cue.StartTime);
+            float sampleTime;
+            if (clip.NumFrames <= 2)
+            {
+                sampleTime = clip.Duration;
+            }
+            else if (cue.IsMotionClip)
+            {
+                // Play motion clips at natural 1.0x speed (never compressed/accelerated!)
+                sampleTime = Math.Clamp(elapsed, 0f, clip.Duration);
+            }
+            else
+            {
+                sampleTime = clip.Duration > 0.001f ? elapsed % clip.Duration : 0f;
+            }
+            ApplyFacialLayer(clip, sampleTime, w);
+        }
+
+        return true;
+    }
+
+    private void ApplyFacialLayer(DecodedAnimation facial, float timeSec, float weight = 1.0f)
+    {
+        if (_skel3D is null || _targetSkel is null || weight <= 0.001f)
             return;
 
         SampleFrames(facial, timeSec, loop: false, out int f0, out int f1, out float t);
@@ -877,14 +1498,20 @@ public sealed partial class PoseController : Node
                 var baseScale = _skel3D.GetBonePoseScale(boneIdx);
 
                 var addPos = track.HasPosition
-                    ? ToGodotVec3(System.Numerics.Vector3.Lerp(track.Positions[f0], track.Positions[f1], t))
+                    ? ToGodotVec3(System.Numerics.Vector3.Lerp(track.Positions[f0], track.Positions[f1], t)) * weight
                     : Vector3.Zero;
-                var addRot = track.HasRotation
+                var rawAddRot = track.HasRotation
                     ? SampleRotation(track, f0, f1, t)
                     : Quaternion.Identity;
-                var addScale = track.HasScale
+                var addRot = weight < 0.999f
+                    ? Quaternion.Identity.Slerp(rawAddRot.W < 0f ? -rawAddRot : rawAddRot, weight).Normalized()
+                    : rawAddRot;
+                var rawAddScale = track.HasScale
                     ? ToGodotVec3(System.Numerics.Vector3.Lerp(track.Scales[f0], track.Scales[f1], t))
                     : Vector3.One;
+                var addScale = weight < 0.999f
+                    ? Vector3.One.Lerp(rawAddScale, weight)
+                    : rawAddScale;
 
                 if (track.HasPosition || track.HasRotation)
                     _skel3D.SetBonePosePosition(boneIdx, addPos + (addRot * basePos));
@@ -896,11 +1523,20 @@ public sealed partial class PoseController : Node
             else
             {
                 if (track.HasPosition)
-                    _skel3D.SetBonePosePosition(boneIdx, ToGodotVec3(System.Numerics.Vector3.Lerp(track.Positions[f0], track.Positions[f1], t)));
+                {
+                    var p = ToGodotVec3(System.Numerics.Vector3.Lerp(track.Positions[f0], track.Positions[f1], t));
+                    _skel3D.SetBonePosePosition(boneIdx, weight < 0.999f ? _skel3D.GetBonePosePosition(boneIdx).Lerp(p, weight) : p);
+                }
                 if (track.HasRotation)
-                    _skel3D.SetBonePoseRotation(boneIdx, SampleRotation(track, f0, f1, t));
+                {
+                    var r = SampleRotation(track, f0, f1, t);
+                    _skel3D.SetBonePoseRotation(boneIdx, weight < 0.999f ? _skel3D.GetBonePoseRotation(boneIdx).Slerp(r, weight).Normalized() : r);
+                }
                 if (track.HasScale)
-                    _skel3D.SetBonePoseScale(boneIdx, ToGodotVec3(System.Numerics.Vector3.Lerp(track.Scales[f0], track.Scales[f1], t)));
+                {
+                    var s = ToGodotVec3(System.Numerics.Vector3.Lerp(track.Scales[f0], track.Scales[f1], t));
+                    _skel3D.SetBonePoseScale(boneIdx, weight < 0.999f ? _skel3D.GetBonePoseScale(boneIdx).Lerp(s, weight) : s);
+                }
             }
         }
     }

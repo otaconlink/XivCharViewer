@@ -16,6 +16,7 @@ public sealed class SkeletonDecoder
     private readonly Dictionary<(int Race, int Face), XivSkeleton?> _faceCache = new();
     private readonly Dictionary<(int Race, int Face), XivSkeleton?> _combinedCache = new();
     private readonly Dictionary<string, XivSkeleton?> _extraCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(ushort WeaponId, ushort BodyId), XivSkeleton?> _weaponCache = new();
 
     public SkeletonDecoder(GameDataService data)
     {
@@ -28,6 +29,7 @@ public sealed class SkeletonDecoder
         _faceCache.Clear();
         _combinedCache.Clear();
         _extraCache.Clear();
+        _weaponCache.Clear();
     }
 
     public XivSkeleton? GetBaseSkeleton(int raceCode)
@@ -128,6 +130,38 @@ public sealed class SkeletonDecoder
 
         var skel = _data.FileExists(sklbPath) ? LoadSkeletonFile(sklbPath, raceCode, 0) : null;
         _extraCache[sklbPath] = skel;
+        return skel;
+    }
+
+    /// <summary>
+    /// Loads a weapon's dedicated .sklb skeleton (e.g. Arcanist Grimoire n_page_l/n_page_r,
+    /// Bow j_body_d/j_body_u/n_gen, Astrologian n_card/n_ring, Reaper Scythe n_blade, Pictomancer j_brush).
+    /// </summary>
+    public XivSkeleton? GetWeaponSkeleton(ushort weaponId, ushort bodyId)
+    {
+        if (weaponId == 0)
+            return null;
+
+        var key = (weaponId, bodyId);
+        if (_weaponCache.TryGetValue(key, out var cached))
+            return cached;
+
+        XivSkeleton? skel = null;
+        if (bodyId > 0)
+        {
+            string bodyPath = $"chara/weapon/w{weaponId:D4}/skeleton/base/b{bodyId:D4}/skl_w{weaponId:D4}b{bodyId:D4}.sklb";
+            if (_data.FileExists(bodyPath))
+                skel = LoadSkeletonFile(bodyPath, weaponId, 0);
+        }
+
+        if (skel is null)
+        {
+            string basePath = $"chara/weapon/w{weaponId:D4}/skeleton/base/b0001/skl_w{weaponId:D4}b0001.sklb";
+            if (_data.FileExists(basePath))
+                skel = LoadSkeletonFile(basePath, weaponId, 0);
+        }
+
+        _weaponCache[key] = skel;
         return skel;
     }
 

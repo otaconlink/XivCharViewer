@@ -115,6 +115,24 @@ public sealed class CharacterState
     // Dawntrail 7.0+ Facewear (Glasses bonus slot, worn independently of Head equipment)
     public FacewearItem? Facewear { get; set; }
 
+    // Accessories (Earrings, Necklace, Bracelets, Right Ring, Left Ring)
+    public Dictionary<AccessorySlot, EquippedAccessoryState> Accessories { get; } = new()
+    {
+        [AccessorySlot.Ears] = new EquippedAccessoryState(),
+        [AccessorySlot.Neck] = new EquippedAccessoryState(),
+        [AccessorySlot.Wrists] = new EquippedAccessoryState(),
+        [AccessorySlot.RingRight] = new EquippedAccessoryState(),
+        [AccessorySlot.RingLeft] = new EquippedAccessoryState()
+    };
+
+    // Weapons (Main Hand & Off Hand / Shield) + Drawn/Sheathed display toggle
+    public EquippedWeaponState MainHand { get; set; } = new();
+    public EquippedWeaponState OffHand { get; set; } = new();
+    public bool WeaponsSheathed { get; set; } = false;
+
+    // Fashion Accessory / Ornament (Wings, Parasols, Backpacks, Spectacles, Lanterns, etc.)
+    public FashionAccessoryItem? FashionAccessory { get; set; }
+
     public CharacterState Clone()
     {
         var copy = new CharacterState
@@ -158,10 +176,16 @@ public sealed class CharacterState
             EyeColor = EyeColor,
             EyeRightColor = EyeRightColor,
             VisorOpen = VisorOpen,
-            Facewear = Facewear
+            Facewear = Facewear,
+            MainHand = MainHand.Clone(),
+            OffHand = OffHand.Clone(),
+            WeaponsSheathed = WeaponsSheathed,
+            FashionAccessory = FashionAccessory
         };
         foreach (var (slot, eq) in Equipment)
             copy.Equipment[slot] = eq.Clone();
+        foreach (var (accSlot, acc) in Accessories)
+            copy.Accessories[accSlot] = acc.Clone();
         return copy;
     }
 }

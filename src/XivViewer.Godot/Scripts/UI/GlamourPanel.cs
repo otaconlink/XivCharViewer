@@ -93,6 +93,8 @@ public sealed partial class GlamourPanel : VBoxContainer
 
     public bool CloseOpenDrawers()
     {
+        if (CloseExtraOpenDrawers())
+            return true;
         if (_setPickerPanel.Visible)
         {
             _setPickerPanel.Visible = false;
@@ -163,6 +165,7 @@ public sealed partial class GlamourPanel : VBoxContainer
             }
         }
 
+        OnExtrasRaceOrGenderChanged(removed);
         UpdateSummaryLabel();
         RefreshAllSlotCards();
         if (_itemPickerPanel.Visible)
@@ -195,16 +198,45 @@ public sealed partial class GlamourPanel : VBoxContainer
         _summaryLabel.AddThemeFontSizeOverride("font_size", 11);
         AddChild(_summaryLabel);
 
+        BuildSubTabBar();
+
+        var resetAllBtn = new Button { Text = L.T("glam.reset_all") };
+        resetAllBtn.Pressed += () =>
+        {
+            foreach (var eq in _state.Equipment.Values)
+            {
+                eq.Item = null;
+                eq.Dye1Id = 0;
+                eq.Dye2Id = 0;
+            }
+            _state.VisorOpen = false;
+            _state.Facewear = null;
+            ClearExtraEquipmentState();
+            _setPickerPanel.Visible = false;
+            _itemPickerPanel.Visible = false;
+            _dyePickerPanel.Visible = false;
+            RefreshAllSlotCards();
+            GlamourChanged?.Invoke();
+        };
+        AddChild(resetAllBtn);
+
+        AddChild(new HSeparator());
+
+        // === SUB-TAB 0: ARMOR & FACEWEAR ===
+        _armorSection = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        _armorSection.AddThemeConstantOverride("separation", 8);
+        AddChild(_armorSection);
+
         _openSetsBtn = new Button { Text = L.F("glam.sets.btn", 0) };
         _openSetsBtn.AddThemeFontSizeOverride("font_size", 12);
         XivTheme.StylePillActionButton(_openSetsBtn, highlighted: true);
         _openSetsBtn.Pressed += ToggleSetPicker;
-        AddChild(_openSetsBtn);
+        _armorSection.AddChild(_openSetsBtn);
 
         // === COMPLETE ARMOR SET PICKER DRAWER (expands right under Sets button) ===
         _setPickerPanel = CreateDrawerPanel();
         _setPickerPanel.Visible = false;
-        AddChild(_setPickerPanel);
+        _armorSection.AddChild(_setPickerPanel);
 
         var setVBox = new VBoxContainer();
         setVBox.AddThemeConstantOverride("separation", 6);
@@ -253,39 +285,18 @@ public sealed partial class GlamourPanel : VBoxContainer
         _setResultsBox.AddThemeConstantOverride("separation", 4);
         setScroll.AddChild(_setResultsBox);
 
-        var resetAllBtn = new Button { Text = L.T("glam.reset_all") };
-        resetAllBtn.Pressed += () =>
-        {
-            foreach (var eq in _state.Equipment.Values)
-            {
-                eq.Item = null;
-                eq.Dye1Id = 0;
-                eq.Dye2Id = 0;
-            }
-            _state.VisorOpen = false;
-            _state.Facewear = null;
-            _setPickerPanel.Visible = false;
-            _itemPickerPanel.Visible = false;
-            _dyePickerPanel.Visible = false;
-            RefreshAllSlotCards();
-            GlamourChanged?.Invoke();
-        };
-        AddChild(resetAllBtn);
-
-        AddChild(new HSeparator());
-
         // 5 Slot Cards + Dawntrail Facewear (Glasses) right after Head
         foreach (EquipmentSlot slot in Enum.GetValues<EquipmentSlot>())
         {
-            AddChild(BuildSlotCard(slot));
+            _armorSection.AddChild(BuildSlotCard(slot));
             if (slot == EquipmentSlot.Head)
-                AddChild(BuildFacewearCard());
+                _armorSection.AddChild(BuildFacewearCard());
         }
 
         // === ITEM SEARCH DRAWER ===
         _itemPickerPanel = CreateDrawerPanel();
         _itemPickerPanel.Visible = false;
-        AddChild(_itemPickerPanel);
+        _armorSection.AddChild(_itemPickerPanel);
 
         var pickerVBox = new VBoxContainer();
         pickerVBox.AddThemeConstantOverride("separation", 6);
@@ -381,6 +392,11 @@ public sealed partial class GlamourPanel : VBoxContainer
         _dyeGrid.AddThemeConstantOverride("h_separation", 4);
         _dyeGrid.AddThemeConstantOverride("v_separation", 4);
         dyeScroll.AddChild(_dyeGrid);
+
+        // === SUB-TAB 1: WEAPONS & SUB-TAB 2: ACCESSORIES & FASHION ===
+        BuildWeaponsSection();
+        BuildAccessoriesSection();
+        SelectSubTab(0);
     }
 
     private Control BuildSlotCard(EquipmentSlot slot)
@@ -851,15 +867,8 @@ public sealed partial class GlamourPanel : VBoxContainer
 
     private void OpenDyePicker(EquipmentSlot slot, int channel)
     {
-        _lastOpenerControl = GetViewport()?.GuiGetFocusOwner();
         _activeDyeSlot = slot;
-        _activeDyeChannel = channel;
-        _setPickerPanel.Visible = false;
-        _itemPickerPanel.Visible = false;
-        _dyePickerPanel.Visible = true;
-        _dyePickerTitle.Text = L.F("glam.dye_title", slot.ToLocalizedName(), channel);
-        RefreshDyeGrid();
-        FocusFirstChildButton(_dyeGrid, _dyeSearchEdit);
+        OpenDyePickerForTarget(DyeTargetKind.Armor, slot.ToLocalizedName(), channel);
     }
 
     private void RefreshDyeGrid()
@@ -929,13 +938,7 @@ public sealed partial class GlamourPanel : VBoxContainer
 
             row.Pressed += () =>
             {
-                var eq = _state.Equipment[_activeDyeSlot];
-                if (_activeDyeChannel == 1)
-                    eq.Dye1Id = captured.Id;
-                else
-                    eq.Dye2Id = captured.Id;
-
-                RefreshSlotCard(_activeDyeSlot);
+                ApplyDyeToCurrentTarget(captured.Id);
                 _dyePickerPanel.Visible = false;
                 GlamourChanged?.Invoke();
                 RefocusLastOpener();
@@ -950,6 +953,7 @@ public sealed partial class GlamourPanel : VBoxContainer
         foreach (EquipmentSlot slot in Enum.GetValues<EquipmentSlot>())
             RefreshSlotCard(slot);
         RefreshFacewearCard();
+        RefreshExtraCards();
     }
 
     private void RefreshFacewearCard()

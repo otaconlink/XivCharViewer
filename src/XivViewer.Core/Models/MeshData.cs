@@ -64,13 +64,52 @@ public sealed class DecodedMesh
     public Vector4[] BoneWeights { get; init; } = [];
 }
 
+public sealed record WeaponVfxInfo(
+    string SourcePath,
+    ushort VfxId,
+    Vector3 PrimaryColor,
+    Vector3 SecondaryColor,
+    float Intensity = 1.0f);
+
 public sealed class DecodedPart
 {
     public required string PartSlot { get; init; }
     public required string ModelPath { get; init; }
     public int SourceRaceCode { get; init; }
     public EquipmentSlot? EquipmentSlot { get; init; }
+    public bool UseGearShader { get; set; }
+    public bool IsWeaponPart { get; set; }
+    public bool IsSheathedWeapon { get; set; }
+    public bool HideWeaponWhenSheathed { get; set; }
+    public bool WeaponAlwaysSheathed { get; set; }
+    public WeaponVfxInfo? WeaponVfx { get; set; }
+    public WeaponVfxInfo? DrawnWeaponVfx { get; set; }
+    public XivSkeleton? WeaponSkeleton { get; set; }
+    public ushort WeaponModelId { get; set; }
+    public ushort WeaponBodyId { get; set; }
+    public ushort FallbackWeaponModelId { get; set; }
     public RgbaColor? Dye1Color { get; set; }
     public RgbaColor? Dye2Color { get; set; }
+
+    /// <summary>
+    /// Optional human skeleton bone name to rigidly mount this part onto (used for Weapons and Fashion Accessories).
+    /// When null, the part is skinned directly to the character's main Skeleton3D.
+    /// </summary>
+    public string? AttachBoneName { get; set; }
+    public Vector3 AttachLocalPosition { get; set; } = Vector3.Zero;
+    public Quaternion AttachLocalRotation { get; set; } = Quaternion.Identity;
+    public Vector3 AttachLocalScale { get; set; } = Vector3.One;
+
+    // Companion Drawn/Sheathed attachment transforms so draw/sheathe animations can hand off smoothly mid-clip
+    public string? DrawnAttachBoneName { get; set; }
+    public Vector3 DrawnAttachLocalPosition { get; set; } = Vector3.Zero;
+    public Quaternion DrawnAttachLocalRotation { get; set; } = Quaternion.Identity;
+    public Vector3 DrawnAttachLocalScale { get; set; } = Vector3.One;
+
+    public string? SheathedAttachBoneName { get; set; }
+    public Vector3 SheathedAttachLocalPosition { get; set; } = Vector3.Zero;
+    public Quaternion SheathedAttachLocalRotation { get; set; } = Quaternion.Identity;
+    public Vector3 SheathedAttachLocalScale { get; set; } = Vector3.One;
+
     public List<DecodedMesh> Meshes { get; init; } = new();
 }

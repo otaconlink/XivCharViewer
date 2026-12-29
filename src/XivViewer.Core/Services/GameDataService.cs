@@ -309,6 +309,77 @@ public sealed class GameDataService : IDisposable
     public ExcelSheet<T>? GetExcelSheet<T>() where T : struct, IExcelRow<T>
         => GameData.GetExcelSheet<T>();
 
+    // Lazy index of all weapon.pap files in 040000 keyed by weapon skeleton ModelId (modelType == 3).
+    private Dictionary<ushort, byte[]>? _weaponPapIndex;
+    private readonly object _weaponPapLock = new();
+
+    /// <summary>
+    /// Retrieves the raw bytes of a weapon's official resident weapon.pap animation container
+    /// (containing cbbw_id0, cbnw_id0, cbbw_activ, cbbw_deact, and weapon skill clips).
+    /// </summary>
+    public byte[]? GetWeaponPapBytes(ushort weaponModelId)
+    {
+        if (weaponModelId == 0)
+            return null;
+
+        EnsureWeaponPapIndexLoaded();
+        return _weaponPapIndex is not null && _weaponPapIndex.TryGetValue(weaponModelId, out var bytes)
+            ? bytes
+            : null;
+    }
+
+    private void EnsureWeaponPapIndexLoaded()
+    {
+        if (_weaponPapIndex is not null)
+            return;
+
+        lock (_weaponPapLock)
+        {
+            if (_weaponPapIndex is not null)
+                return;
+
+            var map = new Dictionary<ushort, byte[]>();
+            uint hWeapon = Lumina.Misc.Crc32.Get(System.Text.Encoding.ASCII.GetBytes("weapon.pap"));
+
+            foreach (var repo in GameData.Repositories.Values)
+            {
+                if (!repo.Categories.TryGetValue(0x04, out var cats))
+                    continue;
+
+                foreach (var cat in cats)
+                {
+                    if (cat.IndexHashTableEntries is null)
+                        continue;
+
+                    foreach (var (k, entry) in cat.IndexHashTableEntries)
+                    {
+                        if ((uint)(k & 0xFFFFFFFF) != hWeapon)
+                            continue;
+
+                        try
+                        {
+                            if (!cat.DatFiles.TryGetValue(entry.DataFileId, out var dat))
+                                continue;
+                            var file = dat.ReadFile<FileResource>(entry.Offset);
+                            if (file?.Data is { Length: >= 22 } d && d[12] == 3)
+                            {
+                                ushort mid = BitConverter.ToUInt16(d, 10);
+                                if (mid > 0 && !map.ContainsKey(mid))
+                                    map[mid] = d;
+                            }
+                        }
+                        catch
+                        {
+                            // Skip unreadable entries defensively
+                        }
+                    }
+                }
+            }
+
+            _weaponPapIndex = map;
+        }
+    }
+
     public void Dispose()
     {
         // Lumina GameData does not hold writable handles; nothing to flush.

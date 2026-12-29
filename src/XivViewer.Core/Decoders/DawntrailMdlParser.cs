@@ -139,8 +139,8 @@ public sealed class DawntrailMdlParser
         int boneStringOffset = attributeCount;
         int materialStringOffset = attributeCount + boneCount;
 
-        // 3c. ElementIdStruct[elementIdCount] (16 bytes each)
-        ms.Position += elementIdCount * 16L;
+        // 3c. ElementIdStruct[elementIdCount] (32 bytes each: ElementId + ParentBoneName + Translate(12) + Rotate(12))
+        ms.Position += elementIdCount * 32L;
 
         // 3d. LodStruct[3] (60 bytes each) — read LOD 0 mesh range
         ushort lod0MeshIndex = br.ReadUInt16();

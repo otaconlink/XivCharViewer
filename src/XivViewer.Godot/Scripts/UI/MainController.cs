@@ -9,6 +9,7 @@ namespace XivViewer.Godot.UI;
 public partial class MainController : Control
 {
 	private GameDataService? _gameData;
+	private TextureDecoder? _texDecoder;
 	private CharacterCatalog? _catalog;
 	private CharacterPaletteService? _palettes;
 	private EquipmentCatalog? _equipment;
@@ -469,14 +470,14 @@ public partial class MainController : Control
 		ApplyStudioSkybox(_skyMode);
 		UpdateControlsHint();
 
-		if (_loadedGameDir is not null && _catalog is not null && _palettes is not null &&
+		if (_loadedGameDir is not null && _gameData is not null && _catalog is not null && _palettes is not null &&
 		    _equipment is not null && _emotes is not null && _splineDecoder is not null && _gmp is not null)
 		{
 			_pathLabel.Text = _loadedGameDir;
 			_pathLabel.TooltipText = _loadedGameDir;
 
 			_glamourPanel.Initialize(_equipment, _catalog, _state, _gmp);
-			_poseEmotePanel.Initialize(_emotes, _catalog, _splineDecoder, _poseController);
+			_poseEmotePanel.Initialize(_gameData, _texDecoder!, _emotes, _catalog, _splineDecoder, _poseController);
 			_pluginsPanel.Initialize(_appSettings, _state, _catalog, _palettes, _equipment, applyVfsOnInit: false);
 			_pluginsPanel.BindPoseContext(_poseController, _lastSkeleton, _lastRaceCode);
 
@@ -485,6 +486,7 @@ public partial class MainController : Control
 			SyncCharacterUiFromState();
 			_glamourPanel.RefreshFromState();
 			_poseEmotePanel.UpdateSkeleton(_lastSkeleton, _lastRaceCode);
+			_poseEmotePanel.UpdateWeaponState(_state.MainHand.Item, _state.WeaponsSheathed);
 			_pluginsPanel.UpdateSkeletonContext(_lastSkeleton, _lastRaceCode);
 			_statusLabel.Text = L.T("tab.character.title");
 		}
@@ -2011,6 +2013,7 @@ public partial class MainController : Control
 
 		_glamourPanel = new GlamourPanel { SizeFlagsHorizontal = SizeFlags.ExpandFill };
 		_glamourPanel.GlamourChanged += () => RebuildCharacter();
+		_glamourPanel.WeaponsSheathedToggled += OnWeaponsSheathedToggled;
 		_glamourPanel.VisorToggled += OnVisorToggled;
 		glamourPad.AddChild(_glamourPanel);
 
@@ -2058,6 +2061,9 @@ public partial class MainController : Control
 		poseScroll.AddChild(posePad);
 
 		_poseEmotePanel = new PoseEmotePanel { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+		_poseEmotePanel.EnsureWeaponDrawnRequested += OnEnsureWeaponDrawnRequested;
+		_poseEmotePanel.WeaponSheathedToggleRequested += OnWeaponSheathedFromPosePanel;
+		_poseEmotePanel.EmotePropsRequested += OnEmotePropsRequested;
 		posePad.AddChild(_poseEmotePanel);
 
 		return poseScroll;
@@ -2178,6 +2184,11 @@ public partial class MainController : Control
 		_assembler = new CharacterAssembler(_characterRoot);
 
 		_poseController = new PoseController { Name = "PoseController" };
+		_poseController.WeaponsVisibilityChanged += visible => _assembler?.SetWeaponsVisible(visible);
+		_poseController.SkillVfxTriggered += (vfx, dur) => _assembler?.PlaySkillVfx(vfx, dur);
+		_poseController.SkillVfxProgressed += t => _assembler?.UpdateSkillVfx(t);
+		_poseController.SkillVfxCleared += () => _assembler?.ClearSkillVfx();
+		_poseController.AnimationStopped += () => _assembler?.ClearEmoteProps();
 		viewport.AddChild(_poseController);
 
 		_camera = new OrbitalCamera
@@ -2197,8 +2208,8 @@ public partial class MainController : Control
 			_gameData?.Dispose();
 			_gameData = new GameDataService(gameDir);
 
-			var texDecoder = new TextureDecoder(_gameData);
-			var matDecoder = new MaterialDecoder(_gameData, texDecoder);
+			_texDecoder = new TextureDecoder(_gameData);
+			var matDecoder = new MaterialDecoder(_gameData, _texDecoder);
 			_modelDecoder = new ModelDecoder(_gameData, matDecoder);
 			_catalog = new CharacterCatalog(_gameData);
 			_palettes = new CharacterPaletteService(_gameData);
@@ -2233,7 +2244,7 @@ public partial class MainController : Control
 			_state.FacePaintColor = _facePaintPalette.SelectedColor;
 
 			_glamourPanel.Initialize(_equipment, _catalog, _state, _gmp);
-			_poseEmotePanel.Initialize(_emotes, _catalog, _splineDecoder, _poseController);
+			_poseEmotePanel.Initialize(_gameData, _texDecoder, _emotes, _catalog, _splineDecoder, _poseController);
 			_pluginsPanel.Initialize(_appSettings, _state, _catalog, _palettes, _equipment);
 			_pluginsPanel.BindPoseContext(_poseController, _lastSkeleton, _lastRaceCode);
 
@@ -2544,7 +2555,87 @@ public partial class MainController : Control
 			RebuildCharacter();
 	}
 
-	private void RebuildCharacter(bool reframeCamera = false)
+	private void OnWeaponsSheathedToggled(bool sheathed)
+	{
+		_poseEmotePanel?.UpdateWeaponState(_state.MainHand.Item, sheathed);
+
+		// Smooth in-place draw/sheathe animation: keep weapon in hand/sheath while arm moves,
+		// and hand it off at the exact FK minimum-distance frame where the hand reaches the sheath/hilt!
+		if (_assembler is not null && _assembler.HasWeaponAttachments &&
+		    _splineDecoder is not null && _state.MainHand.Item is { } mh)
+		{
+			string btFolder = AtchService.GetBattleAnimFolder(mh);
+			int raceCode = PathResolver.GetRaceCode(_state.Clan, _state.Gender);
+			var drawSheatheAnim = _splineDecoder.DecodeDrawOrSheatheClip(raceCode, btFolder, draw: !sheathed);
+			if (drawSheatheAnim is not null)
+			{
+				var handOffBones = _assembler.GetPrimaryWeaponHandOffBones();
+				float switchTime = handOffBones.HasValue
+					? _splineDecoder.EstimateWeaponHandOffTime(
+						drawSheatheAnim, _lastSkeleton, handOffBones.Value.HandBone, handOffBones.Value.SheathBone)
+					: drawSheatheAnim.Duration * 0.42f;
+
+				bool targetSheathed = sheathed;
+				_poseController.PlayAnimation(
+					drawSheatheAnim,
+					linkedFacialAnim: null,
+					keepWeaponsVisible: true,
+					weaponClipName: null,
+					skillVfx: null,
+					oneShot: true,
+					weaponSwitchTime: switchTime,
+					onWeaponSwitch: () =>
+					{
+						_assembler?.ApplyWeaponSheathedState(targetSheathed);
+						_poseController.UpdateWeaponRigSheathedState(targetSheathed, targetSheathed ? "cbbw_deact" : "cbbw_activ");
+					});
+				return;
+			}
+		}
+
+		// Fallback (e.g. Monk fists that were hidden & not assembled while sheathed, or weapon without draw clip)
+		RebuildCharacter(reframeCamera: false, playWeaponTransition: true);
+	}
+
+	private void OnEnsureWeaponDrawnRequested()
+	{
+		if (!_state.WeaponsSheathed)
+			return;
+		_glamourPanel.SetWeaponsSheathed(false, silent: true);
+		_poseEmotePanel?.UpdateWeaponState(_state.MainHand.Item, false);
+		RebuildCharacter(reframeCamera: false, playWeaponTransition: true);
+	}
+
+	private void OnWeaponSheathedFromPosePanel(bool sheathed)
+	{
+		_state.WeaponsSheathed = sheathed;
+		_glamourPanel?.SetWeaponsSheathed(sheathed, silent: true);
+		OnWeaponsSheathedToggled(sheathed);
+	}
+
+	private void OnEmotePropsRequested(List<EmotePropSpec> props)
+	{
+		if (_assembler is null || _modelDecoder is null)
+			return;
+
+		if (props is null || props.Count == 0)
+		{
+			_assembler.ClearEmoteProps();
+			return;
+		}
+
+		int raceCode = PathResolver.GetRaceCode(_state.Clan, _state.Gender);
+		var decoded = new List<DecodedPart>(props.Count);
+		foreach (var spec in props)
+		{
+			var part = _modelDecoder.DecodeEmoteProp(spec, raceCode, _equipment);
+			if (part is not null)
+				decoded.Add(part);
+		}
+		_assembler.AttachEmoteProps(decoded, _state);
+	}
+
+	private void RebuildCharacter(bool reframeCamera = false, bool playWeaponTransition = false)
 	{
 		if (_modelDecoder is null || _assembler is null)
 			return;
@@ -2569,6 +2660,7 @@ public partial class MainController : Control
 			var parts = _modelDecoder.DecodeCharacter(_state, _equipment, _gmp);
 			var stats = _assembler.Assemble(parts, _state, skeleton, facePaintDecal, heightScale);
 			_assembler.SetHeadVisorGlow(_state.VisorOpen, headVisorGmp);
+			_assembler.SetWeaponsVisible(!_poseController.AreWeaponsHiddenByEmote);
 
 			if (_skeletonDecoder is not null)
 			{
@@ -2579,10 +2671,12 @@ public partial class MainController : Control
 					? _splineDecoder?.DecodeTailIdleClip(raceCode)
 					: null;
 				_poseController.BindSkeleton(stats.Skeleton3D, skeleton, _skeletonDecoder, blinkAnim, tailIdleAnim);
+				_poseController.BindWeaponRigs(_assembler.WeaponRigs, _splineDecoder, playTransition: playWeaponTransition);
 				_poseController.SetVisorState(_state.VisorOpen, headVisorGmp, animate: false);
 				ApplyLiveBodyProportions();
 			}
 			_poseEmotePanel.UpdateSkeleton(skeleton, raceCode);
+			_poseEmotePanel.UpdateWeaponState(_state.MainHand.Item, _state.WeaponsSheathed);
 			_pluginsPanel.UpdateSkeletonContext(skeleton, raceCode);
 
 			_camera.SetCharacterBounds(stats.TotalHeight, stats.FaceCenterY, autoReframe: reframeCamera);

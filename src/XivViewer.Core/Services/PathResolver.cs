@@ -71,6 +71,26 @@ public static class PathResolver
     public static string GetEquipmentModelPath(int raceCode, ushort modelId, EquipmentSlot slot)
         => $"chara/equipment/e{modelId:D4}/model/c{raceCode:D4}e{modelId:D4}_{slot.ToModelSuffix()}.mdl";
 
+    public static string GetAccessoryModelPath(int raceCode, ushort modelId, AccessorySlot slot)
+        => $"chara/accessory/a{modelId:D4}/model/c{raceCode:D4}a{modelId:D4}_{slot.ToModelSuffix()}.mdl";
+
+    public static string? ResolveAccessoryModelPath(GameDataService data, int targetRaceCode, ushort modelId, AccessorySlot slot)
+    {
+        foreach (int rc in GetEquipmentRaceFallbacks(targetRaceCode))
+        {
+            var path = GetAccessoryModelPath(rc, modelId, slot);
+            if (data.FileExists(path))
+                return path;
+        }
+        return null;
+    }
+
+    public static string GetWeaponModelPath(ushort weaponId, ushort bodyId)
+        => $"chara/weapon/w{weaponId:D4}/obj/body/b{bodyId:D4}/model/w{weaponId:D4}b{bodyId:D4}.mdl";
+
+    public static string GetOrnamentModelPath(ushort modelId, ushort bodyId)
+        => $"chara/monster/m{modelId:D4}/obj/body/b{bodyId:D4}/model/m{modelId:D4}b{bodyId:D4}.mdl";
+
     /// <summary>
     /// Returns FFXIV's official racial equipment model fallback chain for the given race code.
     /// Shared meshes (e.g. c0201 worn by Viera c1801) are subsequently deformed onto the target race via PbdDeformer.

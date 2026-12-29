@@ -63,6 +63,8 @@ public sealed class EmoteCatalog
             // Find the first valid ActionTimeline key that maps to an existing .pap file
             string? resolvedKey = null;
             string? resolvedPap = null;
+            bool usesWeaponFolder = false;
+            uint wepTlId = 0;
 
             for (int t = 0; t < row.ActionTimeline.Count; t++)
             {
@@ -71,11 +73,24 @@ public sealed class EmoteCatalog
                 if (string.IsNullOrWhiteSpace(key))
                     continue;
 
-                var pap = ResolvePapPath(101, key);
+                var pap = ResolvePapPath(101, key, weaponBtFolder: null);
                 if (pap is not null)
                 {
                     resolvedKey = key;
                     resolvedPap = pap;
+                    wepTlId = tl?.WeaponTimeline.RowId ?? 0;
+                    break;
+                }
+
+                // Per-weapon-class emotes (Battle Stance = emote/battle02, Victory = emote/battle03, Draw/Sheathe)
+                // live inside each job's bt_* folder rather than bt_common!
+                var wepPap = ResolvePapPath(101, key, weaponBtFolder: "bt_swd_sld");
+                if (wepPap is not null)
+                {
+                    resolvedKey = key;
+                    resolvedPap = wepPap;
+                    usesWeaponFolder = true;
+                    wepTlId = tl?.WeaponTimeline.RowId ?? 0;
                     break;
                 }
             }
@@ -86,13 +101,197 @@ public sealed class EmoteCatalog
             if (!seenNames.Add(name))
                 continue;
 
+            // Detect paired intro (*_start) timeline in ActionTimeline[1] for two-stage emotes
+            // (e.g. /bouquet sp62_start kneeling -> sp62_loop, /devourtaco sp91_start -> sp91_loop,
+            //  /gridaniangulp sp72_start -> sp72_loop, dances, sit, sleep, play dead, cheers!)
+            string? startKey = null;
+            string? startPap = null;
+            if (!usesWeaponFolder && row.ActionTimeline.Count > 1)
+            {
+                var tl1Key = row.ActionTimeline[1].ValueNullable?.Key.ToString();
+                if (!string.IsNullOrWhiteSpace(tl1Key) &&
+                    !string.Equals(tl1Key, resolvedKey, StringComparison.OrdinalIgnoreCase) &&
+                    tl1Key.EndsWith("_start", StringComparison.OrdinalIgnoreCase))
+                {
+                    var sp = ResolvePapPath(101, tl1Key, weaponBtFolder: null);
+                    if (sp is not null)
+                    {
+                        startKey = tl1Key;
+                        startPap = sp;
+                    }
+                }
+            }
+
             var group = ClassifyEmoteGroup(name, resolvedKey, row.EmoteCategory.RowId);
-            _emotes.Add(new EmoteInfo(row.RowId, name, row.Icon, resolvedKey, resolvedPap, group, row.EmoteCategory.RowId));
+            bool requiresWeapon = usesWeaponFolder || row.DrawsWeapon;
+            // Only emotes that actually draw/wield weapons in FFXIV (Emote.DrawsWeapon or per-job bt_* emotes)
+            // keep weapons visible; unarmed emotes in Combat (Box, Ranger Poses, Power Up, Megaflare, etc.) hide weapons!
+            bool keepWeapons = requiresWeapon;
+
+            // Extract official slash commands (/dance, /vpose, /devourtaco, /divinetiara, etc.) from TextCommand
+            string? primaryCmd = null;
+            string? allCmds = null;
+            var tc = row.TextCommand.ValueNullable;
+            if (tc is not null)
+            {
+                var cmdList = new List<string>(4);
+                void AddCmd(string? s)
+                {
+                    if (!string.IsNullOrWhiteSpace(s) && !cmdList.Contains(s, StringComparer.OrdinalIgnoreCase))
+                        cmdList.Add(s.Trim());
+                }
+                AddCmd(tc.Value.Command.ToString());
+                AddCmd(tc.Value.ShortCommand.ToString());
+                AddCmd(tc.Value.Alias.ToString());
+                AddCmd(tc.Value.ShortAlias.ToString());
+                if (cmdList.Count > 0)
+                {
+                    primaryCmd = cmdList[0];
+                    allCmds = string.Join(" ", cmdList);
+                }
+            }
+
+            _emotes.Add(new EmoteInfo(
+                row.RowId,
+                name,
+                row.Icon,
+                resolvedKey,
+                resolvedPap,
+                group,
+                row.EmoteCategory.RowId,
+                KeepWeaponsVisible: keepWeapons,
+                RequiresWeapon: requiresWeapon,
+                UsesWeaponFolder: usesWeaponFolder,
+                WeaponTimelineId: wepTlId,
+                TmbKey: resolvedKey,
+                SlashCommand: primaryCmd,
+                SearchCommands: allCmds,
+                StartTimelineKey: startKey,
+                StartPapPath: startPap));
         }
+
+        LoadCombatSkillAnimations();
 
         _emotes.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
         _expressions.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
         _loaded = true;
+    }
+
+    private static readonly string[] CombatAnimFolders =
+    [
+        "bt_common", "bt_swd_sld", "bt_2sw_emp", "bt_2ax_emp", "bt_2sp_emp", "bt_2bw_emp",
+        "bt_stf_sld", "bt_2st_emp", "bt_rod_emp", "bt_2bk_emp", "bt_clw_clw", "bt_dgr_dgr",
+        "bt_2kt_emp", "bt_2gb_emp", "bt_2km_emp", "bt_2ff_emp", "bt_2gn_emp", "bt_2gl_emp",
+        "bt_2rp_emp", "bt_chk_chk", "bt_bld_bld", "bt_brs_plt", "bt_axe_sld"
+    ];
+
+    private void LoadCombatSkillAnimations()
+    {
+        var actSheet = _data.GetExcelSheet<Lumina.Excel.Sheets.Action>();
+        if (actSheet is null)
+            return;
+
+        var seenSkills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenTimelines = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var row in actSheet)
+        {
+            if (!row.IsPlayerAction)
+                continue;
+
+            var name = row.Name.ToString();
+            if (string.IsNullOrWhiteSpace(name))
+                continue;
+
+            var tl = row.AnimationEnd.ValueNullable;
+            var key = tl?.Key.ToString();
+            if (string.IsNullOrWhiteSpace(key))
+                continue;
+
+            // Keep only real combat weapon skills, abilities, and spells (Limit Breaks excluded per user preference)
+            if (!key.StartsWith("ws/", StringComparison.OrdinalIgnoreCase) &&
+                !key.StartsWith("ability/", StringComparison.OrdinalIgnoreCase) &&
+                !key.StartsWith("magic/", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string? resolvedSubPath = null;
+            string? resolvedPap = null;
+
+            foreach (string folder in CombatAnimFolders)
+            {
+                string candidate = $"chara/human/c0101/animation/a0001/{folder}/{key}.pap";
+                if (_data.FileExists(candidate))
+                {
+                    resolvedSubPath = $"{folder}/{key}";
+                    resolvedPap = candidate;
+                    break;
+                }
+            }
+
+            if (resolvedSubPath is null || resolvedPap is null)
+                continue;
+
+            string jobAbbr = row.ClassJob.ValueNullable?.Abbreviation.ToString() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(jobAbbr))
+                jobAbbr = InferJobFromActionKey(key);
+            if (string.IsNullOrWhiteSpace(jobAbbr))
+                continue;
+
+            string displayName = $"[{jobAbbr}] {name}";
+            if (!seenSkills.Add(displayName))
+                continue;
+            // Avoid flooding the list with identical animations across upgraded traits/PvP clones
+            if (!seenTimelines.Add($"{jobAbbr}:{resolvedSubPath}"))
+                continue;
+
+            string? actVfx = row.VFX.ValueNullable?.VFX.ValueNullable?.Location.ToString();
+            string? castVfx = row.AnimationStart.ValueNullable?.VFX.ValueNullable?.Location.ToString();
+            uint wepTlId = tl?.WeaponTimeline.RowId ?? 0;
+
+            _emotes.Add(new EmoteInfo(
+                100000u + row.RowId,
+                displayName,
+                row.Icon,
+                resolvedSubPath,
+                resolvedPap,
+                EmoteGroup.CombatSkills,
+                RawCategoryId: 99,
+                KeepWeaponsVisible: true,
+                RequiresWeapon: true,
+                UsesWeaponFolder: false,
+                JobAbbreviation: jobAbbr,
+                WeaponTimelineId: wepTlId,
+                TmbKey: key,
+                ActionVfxName: string.IsNullOrWhiteSpace(actVfx) ? null : actVfx,
+                CastVfxName: string.IsNullOrWhiteSpace(castVfx) ? null : castVfx));
+        }
+    }
+
+    private static string InferJobFromActionKey(string key)
+    {
+        if (key.Contains("swd_sld") || key.Contains("swd_knight")) return "PLD";
+        if (key.Contains("2ax_emp") || key.Contains("2ax_warrior")) return "WAR";
+        if (key.Contains("2sw_emp") || key.Contains("2sw_dark")) return "DRK";
+        if (key.Contains("2gb_emp") || key.Contains("2gb_bgb")) return "GNB";
+        if (key.Contains("2sp_emp") || key.Contains("2sp_dragoon")) return "DRG";
+        if (key.Contains("clw_clw") || key.Contains("clw_monk")) return "MNK";
+        if (key.Contains("dgr_dgr") || key.Contains("dgr_ninja")) return "NIN";
+        if (key.Contains("2kt_emp") || key.Contains("2kt_samrai")) return "SAM";
+        if (key.Contains("2km_emp") || key.Contains("2km_reaper")) return "RPR";
+        if (key.Contains("bld_bld") || key.Contains("bld_viper")) return "VPR";
+        if (key.Contains("2bw_emp") || key.Contains("2bw_bard")) return "BRD";
+        if (key.Contains("2gn_emp") || key.Contains("2gn_machin")) return "MCH";
+        if (key.Contains("chk_chk") || key.Contains("chk_dancer")) return "DNC";
+        if (key.Contains("thm_black")) return "BLM";
+        if (key.Contains("swl_summon")) return "SMN";
+        if (key.Contains("2rp_emp") || key.Contains("2rp_redmage")) return "RDM";
+        if (key.Contains("brs_pictomancer")) return "PCT";
+        if (key.Contains("rod_aoz")) return "BLU";
+        if (key.Contains("cnj_white")) return "WHM";
+        if (key.Contains("2gl_astro")) return "AST";
+        if (key.Contains("2ff_sage")) return "SGE";
+        if (key.Contains("axe_sld") || key.Contains("bst_beastmaster")) return "BST";
+        return string.Empty;
     }
 
     public IReadOnlyList<FacialExpressionInfo> GetFacialExpressions()
@@ -101,50 +300,113 @@ public sealed class EmoteCatalog
         return _expressions;
     }
 
-    public int GetCountByGroup(EmoteGroup group)
+    public int GetCountByGroup(EmoteGroup group, WeaponItem? equippedWeapon = null, bool filterCombatByWeapon = false)
     {
         EnsureLoaded();
+        HashSet<string>? allowedJobs = filterCombatByWeapon && group == EmoteGroup.CombatSkills
+            ? AtchService.GetCompatibleJobs(equippedWeapon)
+            : null;
+
         int count = 0;
         foreach (var e in _emotes)
-            if (e.Group == group) count++;
+        {
+            if (e.Group != group) continue;
+            if (allowedJobs is not null && !IsSkillCompatible(e, allowedJobs)) continue;
+            count++;
+        }
         return count;
     }
 
-    public List<EmoteInfo> SearchEmotes(string? query, int maxResults = 300, EmoteGroup? groupFilter = null)
+    public List<EmoteInfo> SearchEmotes(
+        string? query,
+        int maxResults = 2000,
+        EmoteGroup? groupFilter = null,
+        WeaponItem? equippedWeapon = null,
+        bool filterCombatByWeapon = false,
+        bool includeCombatSkills = true)
     {
         EnsureLoaded();
+        HashSet<string>? allowedJobs = filterCombatByWeapon
+            ? AtchService.GetCompatibleJobs(equippedWeapon)
+            : null;
+
+        bool Matches(EmoteInfo e)
+        {
+            if (groupFilter.HasValue)
+            {
+                if (e.Group != groupFilter.Value)
+                    return false;
+            }
+            else if (!includeCombatSkills && e.Group == EmoteGroup.CombatSkills)
+            {
+                return false;
+            }
+            if (allowedJobs is not null && e.Group == EmoteGroup.CombatSkills && !IsSkillCompatible(e, allowedJobs))
+                return false;
+            return true;
+        }
+
         if (string.IsNullOrWhiteSpace(query))
         {
-            if (groupFilter is null)
-                return _emotes.Take(maxResults).ToList();
-
             var res = new List<EmoteInfo>();
             foreach (var e in _emotes)
             {
-                if (e.Group == groupFilter.Value)
-                {
-                    res.Add(e);
-                    if (res.Count >= maxResults) break;
-                }
+                if (!Matches(e)) continue;
+                res.Add(e);
+                if (res.Count >= maxResults) break;
             }
             return res;
         }
 
         var q = query.Trim();
+        var qNoSlash = q.StartsWith('/') ? q[1..] : q;
         var starts = new List<EmoteInfo>();
         var contains = new List<EmoteInfo>();
         foreach (var e in _emotes)
         {
-            if (groupFilter.HasValue && e.Group != groupFilter.Value)
-                continue;
+            if (!Matches(e)) continue;
 
-            if (e.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+            bool cmdStarts = MatchesCommand(e.SearchCommands, q, qNoSlash, startsWithOnly: true);
+            bool cmdContains = !cmdStarts && MatchesCommand(e.SearchCommands, q, qNoSlash, startsWithOnly: false);
+
+            if (e.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) || cmdStarts)
                 starts.Add(e);
-            else if (e.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+            else if (e.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || cmdContains)
                 contains.Add(e);
         }
         starts.AddRange(contains);
         return starts.Take(maxResults).ToList();
+    }
+
+    private static bool MatchesCommand(string? searchCommands, string q, string qNoSlash, bool startsWithOnly)
+    {
+        if (string.IsNullOrEmpty(searchCommands) || string.IsNullOrEmpty(qNoSlash))
+            return false;
+
+        foreach (var token in searchCommands.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string tokNoSlash = token.StartsWith('/') ? token[1..] : token;
+            if (startsWithOnly)
+            {
+                if (token.StartsWith(q, StringComparison.OrdinalIgnoreCase) ||
+                    tokNoSlash.StartsWith(qNoSlash, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            else
+            {
+                if (token.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    tokNoSlash.Contains(qNoSlash, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsSkillCompatible(EmoteInfo emote, HashSet<string> allowedJobs)
+    {
+        if (allowedJobs.Count == 0)
+            return false;
+        return !string.IsNullOrEmpty(emote.JobAbbreviation) && allowedJobs.Contains(emote.JobAbbreviation);
     }
 
     private static EmoteGroup ClassifyEmoteGroup(string name, string timelineKey, uint categoryId)
@@ -223,10 +485,10 @@ public sealed class EmoteCatalog
         get { EnsureLoaded(); return _emotes.Count; }
     }
 
-    public string? ResolvePapForRace(int raceCode, string timelineKey)
-        => ResolvePapPath(raceCode, timelineKey);
+    public string? ResolvePapForRace(int raceCode, string timelineKey, string? weaponBtFolder = null)
+        => ResolvePapPath(raceCode, timelineKey, weaponBtFolder);
 
-    private string? ResolvePapPath(int targetRaceCode, string timelineKey)
+    private string? ResolvePapPath(int targetRaceCode, string timelineKey, string? weaponBtFolder = null)
     {
         string key = timelineKey.TrimStart('/');
         int[] fallbacks = targetRaceCode == 101
@@ -237,13 +499,21 @@ public sealed class EmoteCatalog
 
         foreach (int rc in fallbacks)
         {
-            string p1 = $"chara/human/c{rc:D4}/animation/a0001/bt_common/{key}.pap";
-            if (_data.FileExists(p1))
-                return p1;
+            if (!string.IsNullOrWhiteSpace(weaponBtFolder))
+            {
+                string pWep = $"chara/human/c{rc:D4}/animation/a0001/{weaponBtFolder}/{key}.pap";
+                if (_data.FileExists(pWep))
+                    return pWep;
+            }
 
-            string p2 = $"chara/human/c{rc:D4}/animation/a0001/{key}.pap";
-            if (_data.FileExists(p2))
-                return p2;
+            // Direct subfolder key (e.g. "bt_2sw_emp/ws/bt_2sw_emp/ws_s01" or "bt_common/ability/...")
+            string pDirect = $"chara/human/c{rc:D4}/animation/a0001/{key}.pap";
+            if (_data.FileExists(pDirect))
+                return pDirect;
+
+            string pCommon = $"chara/human/c{rc:D4}/animation/a0001/bt_common/{key}.pap";
+            if (_data.FileExists(pCommon))
+                return pCommon;
         }
 
         return null;

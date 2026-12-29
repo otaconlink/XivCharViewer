@@ -109,6 +109,120 @@ public sealed record FacewearItem(
     ushort ModelId,
     ushort VariantId);
 
+public enum AccessorySlot
+{
+    Ears = 0,
+    Neck = 1,
+    Wrists = 2,
+    RingRight = 3,
+    RingLeft = 4
+}
+
+public static class AccessorySlotExtensions
+{
+    public static string ToModelSuffix(this AccessorySlot slot) => slot switch
+    {
+        AccessorySlot.Ears => "ear",
+        AccessorySlot.Neck => "nek",
+        AccessorySlot.Wrists => "wrs",
+        AccessorySlot.RingRight => "rir",
+        AccessorySlot.RingLeft => "ril",
+        _ => "ear"
+    };
+
+    public static int ToImcPartIndex(this AccessorySlot slot) => (int)slot;
+
+    public static string ToLocalizedName(this AccessorySlot slot) => slot switch
+    {
+        AccessorySlot.Ears => Services.L.T("slot.ears"),
+        AccessorySlot.Neck => Services.L.T("slot.neck"),
+        AccessorySlot.Wrists => Services.L.T("slot.wrists"),
+        AccessorySlot.RingRight => Services.L.T("slot.ring_r"),
+        AccessorySlot.RingLeft => Services.L.T("slot.ring_l"),
+        _ => slot.ToString()
+    };
+}
+
+public sealed record AccessoryItem(
+    uint ItemId,
+    string Name,
+    uint IconId,
+    AccessorySlot Slot,
+    ushort ModelId,
+    ushort VariantId,
+    byte DyeCount,
+    byte EquipLevel,
+    EquipRestrictionFlags AllowedTargets = EquipRestrictionFlags.Unrestricted,
+    string RestrictionLabel = "")
+{
+    public bool CanBeEquippedBy(XivClan clan, XivGender gender) =>
+        new EquipmentItem(ItemId, Name, IconId, EquipmentSlot.Head, ModelId, VariantId, DyeCount, EquipLevel, AllowedTargets, RestrictionLabel)
+            .CanBeEquippedBy(clan, gender);
+}
+
+public sealed class EquippedAccessoryState
+{
+    public AccessoryItem? Item { get; set; }
+    public uint Dye1Id { get; set; }
+    public uint Dye2Id { get; set; }
+
+    public EquippedAccessoryState Clone() => new()
+    {
+        Item = Item,
+        Dye1Id = Dye1Id,
+        Dye2Id = Dye2Id
+    };
+}
+
+public sealed record WeaponItem(
+    uint ItemId,
+    string Name,
+    uint IconId,
+    string CategoryName,
+    bool IsOffHandOnly,
+    bool IsTwoHanded,
+    bool IsShield,
+    ushort MainWeaponId,
+    ushort MainBodyId,
+    ushort MainVariantId,
+    ushort SubWeaponId,
+    ushort SubBodyId,
+    ushort SubVariantId,
+    byte DyeCount,
+    byte EquipLevel,
+    EquipRestrictionFlags AllowedTargets = EquipRestrictionFlags.Unrestricted,
+    string RestrictionLabel = "")
+{
+    public bool HasSubModel => SubWeaponId > 0 && SubBodyId > 0;
+
+    public bool CanBeEquippedBy(XivClan clan, XivGender gender) =>
+        new EquipmentItem(ItemId, Name, IconId, EquipmentSlot.Head, MainWeaponId, MainVariantId, DyeCount, EquipLevel, AllowedTargets, RestrictionLabel)
+            .CanBeEquippedBy(clan, gender);
+}
+
+public sealed class EquippedWeaponState
+{
+    public WeaponItem? Item { get; set; }
+    public uint Dye1Id { get; set; }
+    public uint Dye2Id { get; set; }
+
+    public EquippedWeaponState Clone() => new()
+    {
+        Item = Item,
+        Dye1Id = Dye1Id,
+        Dye2Id = Dye2Id
+    };
+}
+
+public sealed record FashionAccessoryItem(
+    ushort OrnamentId,
+    string Name,
+    uint IconId,
+    ushort ModelId,
+    ushort BodyId,
+    ushort VariantId,
+    byte AttachmentPoint);
+
 public sealed record EquipmentSet(
     string Name,
     uint IconId,

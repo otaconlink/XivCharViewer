@@ -856,4 +856,281 @@ finally
     if (Directory.Exists(tmpStrEqpDir)) Directory.Delete(tmpStrEqpDir, recursive: true);
 }
 
+// 21. Accessories (Ears/Neck/Wrists/Rings), Weapons (MainHand/Sub/Shield + Sheathed) & Fashion Accessories (Ornament)
+int earCount = equipment.GetAccessoryCount(AccessorySlot.Ears);
+int mhCount = equipment.GetWeaponCount(offHand: false);
+int ohCount = equipment.GetWeaponCount(offHand: true);
+int ornCount = equipment.GetFashionAccessoryCount();
+Assert(earCount > 200 && mhCount > 2000 && ohCount > 200 && ornCount >= 40,
+    $"Catalogs loaded: {earCount} earrings, {mhCount} main-hand weapons, {ohCount} off-hand/shields, {ornCount} fashion accessories");
+
+var fullGearState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female };
+fullGearState.Accessories[AccessorySlot.Ears].Item = equipment.SearchAccessories(AccessorySlot.Ears, "Ronkan", 5).FirstOrDefault();
+fullGearState.Accessories[AccessorySlot.Neck].Item = equipment.SearchAccessories(AccessorySlot.Neck, "Ronkan", 5).FirstOrDefault();
+fullGearState.Accessories[AccessorySlot.Wrists].Item = equipment.SearchAccessories(AccessorySlot.Wrists, "Ronkan", 5).FirstOrDefault();
+fullGearState.Accessories[AccessorySlot.RingRight].Item = equipment.SearchAccessories(AccessorySlot.RingRight, "Ronkan", 5).FirstOrDefault();
+fullGearState.Accessories[AccessorySlot.RingLeft].Item = equipment.SearchAccessories(AccessorySlot.RingLeft, "Ronkan", 5).FirstOrDefault();
+fullGearState.MainHand.Item = equipment.SearchWeapons(false, "Bronze Gladius", null, 5).FirstOrDefault();
+fullGearState.OffHand.Item = equipment.SearchWeapons(true, "Buckler", null, 5).FirstOrDefault();
+fullGearState.FashionAccessory = equipment.SearchFashionAccessories("Angel Wings", 5).FirstOrDefault();
+
+var fullGearParts = modelDec.DecodeCharacter(fullGearState, equipment);
+int accDecoded = fullGearParts.Count(p => p.PartSlot.StartsWith("Acc_", StringComparison.Ordinal));
+var mhPart = fullGearParts.FirstOrDefault(p => p.PartSlot == "Weapon_MainHand");
+var ohPart = fullGearParts.FirstOrDefault(p => p.PartSlot == "Weapon_OffHand");
+var ornPart = fullGearParts.FirstOrDefault(p => p.PartSlot == "Fashion_Ornament");
+Assert(accDecoded == 5, $"All 5 equipped accessory slots decoded cleanly into skinned 3D meshes ({accDecoded}/5)");
+Assert(mhPart is not null && mhPart.AttachBoneName == "n_buki_r" && mhPart.Meshes.Sum(m => m.Indices.Length / 3) > 50,
+    $"Main-hand weapon decoded cleanly (32-byte ElementIdStruct fix: {mhPart?.Meshes.Sum(m => m.Indices.Length / 3)} tris -> {mhPart?.AttachBoneName})");
+Assert(ohPart is not null && ohPart.AttachBoneName == "n_buki_tate_l" && ohPart.Meshes.Sum(m => m.Indices.Length / 3) > 50,
+    $"Off-hand shield decoded cleanly ({ohPart?.Meshes.Sum(m => m.Indices.Length / 3)} tris -> {ohPart?.AttachBoneName})");
+Assert(ornPart is not null && ornPart.AttachBoneName == "j_sebo_c" && ornPart.Meshes.Sum(m => m.Indices.Length / 3) > 500,
+    $"Fashion Accessory (Angel Wings) decoded cleanly ({ornPart?.Meshes.Sum(m => m.Indices.Length / 3)} tris -> {ornPart?.AttachBoneName})");
+
+// Verify dual-wield weapon produces BOTH MainHand (n_buki_r) & MainSub (n_buki_l) and Sheathed mode moves attachments to hip/back
+fullGearState.MainHand.Item = equipment.SearchWeapons(false, "Hora", null, 10).FirstOrDefault(w => w.HasSubModel);
+fullGearState.OffHand.Item = null;
+fullGearState.FashionAccessory = equipment.SearchFashionAccessories("Parasol", 5).FirstOrDefault();
+var dualParts = modelDec.DecodeCharacter(fullGearState, equipment);
+Assert(dualParts.Any(p => p.PartSlot == "Weapon_MainHand" && p.AttachBoneName == "n_buki_r") &&
+       dualParts.Any(p => p.PartSlot == "Weapon_MainSub" && p.AttachBoneName == "n_buki_l"),
+    "Dual-wield weapon decodes both right (n_buki_r) and left (n_buki_l) hand meshes cleanly");
+Assert(dualParts.Any(p => p.PartSlot == "Fashion_Ornament" && p.AttachBoneName == "n_buki_r"),
+    "Parasol Fashion Accessory attaches cleanly to right hand (n_buki_r)");
+
+fullGearState.WeaponsSheathed = true;
+var monkSheathedParts = modelDec.DecodeCharacter(fullGearState, equipment);
+Assert(!monkSheathedParts.Any(p => p.IsWeaponPart),
+    "Pugilist/Monk fist weapons (Hora) hide cleanly when sheathed (in-game authentic)");
+
+// Verify Rogue/Ninja daggers sheathe to left & right hip bones via official c0801.atch (j_buki_kosi_r / j_buki_kosi_l)
+var daggers = equipment.SearchWeapons(false, "Bronze Daggers", null, 5).FirstOrDefault(w => w.HasSubModel);
+Assert(daggers is not null, "Found Bronze Daggers dual-wield weapon");
+fullGearState.MainHand.Item = daggers;
+fullGearState.OffHand.Item = null;
+var daggerSheathed = modelDec.DecodeCharacter(fullGearState, equipment);
+Assert(daggerSheathed.Any(p => p.PartSlot == "Weapon_MainHand" && p.AttachBoneName == "j_buki_kosi_r" && p.IsSheathedWeapon) &&
+       daggerSheathed.Any(p => p.PartSlot == "Weapon_MainSub" && p.AttachBoneName == "j_buki_kosi_l" && p.IsSheathedWeapon),
+    "Sheathed Rogue/Ninja daggers attach cleanly via official .atch to hip bones (j_buki_kosi_r / j_buki_kosi_l)");
+
+// Verify Paladin sword + shield sheathe via official .atch to left hip (j_buki_kosi_l) + back (j_buki_sebo_l)
+var pldSword = equipment.SearchWeapons(false, "Bronze Gladius", null, 5).FirstOrDefault();
+fullGearState.MainHand.Item = pldSword;
+fullGearState.OffHand.Item = equipment.SearchWeapons(true, "Buckler", null, 5).FirstOrDefault();
+var pldSheathed = modelDec.DecodeCharacter(fullGearState, equipment);
+Assert(pldSheathed.Any(p => p.PartSlot == "Weapon_MainHand" && p.AttachBoneName == "j_buki_kosi_l") &&
+       pldSheathed.Any(p => p.PartSlot == "Weapon_OffHand" && p.AttachBoneName == "j_buki_sebo_l"),
+    "Sheathed Paladin Sword + Shield attach via official .atch to hip (j_buki_kosi_l) and back (j_buki_sebo_l)");
+
+// 22. Weapon Special VFX Glow (AVFX), Weapon Skeleton/weapon.pap Animations, Per-Job vpose/bstance, Skill Filtering & Skill VFX
+var excaliburZeta = equipment.SearchWeapons(false, "Excalibur Zeta", null, 5).FirstOrDefault();
+var shivaWeapon = equipment.SearchWeapons(false, "Shiva's Diamond", null, 5).FirstOrDefault();
+Assert(excaliburZeta is not null && shivaWeapon is not null,
+    "Found VFX relic/primal weapons (Excalibur Zeta & Shiva's Diamond)");
+
+var vfxState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, WeaponsSheathed = false };
+vfxState.MainHand.Item = excaliburZeta;
+var excalDrawn = modelDec.DecodeCharacter(vfxState, equipment).FirstOrDefault(p => p.PartSlot == "Weapon_MainHand");
+Assert(excalDrawn?.WeaponVfx is not null && excalDrawn.WeaponVfx.VfxId > 0 &&
+       excalDrawn.WeaponVfx.PrimaryColor.X > excalDrawn.WeaponVfx.PrimaryColor.Z,
+    $"Excalibur Zeta drawn decodes real warm AVFX glow (vfx={excalDrawn?.WeaponVfx?.VfxId}, rgb={excalDrawn?.WeaponVfx?.PrimaryColor.X:F2},{excalDrawn?.WeaponVfx?.PrimaryColor.Y:F2},{excalDrawn?.WeaponVfx?.PrimaryColor.Z:F2})");
+
+vfxState.MainHand.Item = shivaWeapon;
+var shivaDrawn = modelDec.DecodeCharacter(vfxState, equipment).FirstOrDefault(p => p.PartSlot == "Weapon_MainHand");
+Assert(shivaDrawn?.WeaponVfx is not null && shivaDrawn.WeaponVfx.VfxId > 0 &&
+       shivaDrawn.WeaponVfx.PrimaryColor.Z >= shivaDrawn.WeaponVfx.PrimaryColor.X,
+    $"Shiva's Diamond drawn decodes real cool ice-blue AVFX glow (vfx={shivaDrawn?.WeaponVfx?.VfxId}, rgb={shivaDrawn?.WeaponVfx?.PrimaryColor.X:F2},{shivaDrawn?.WeaponVfx?.PrimaryColor.Y:F2},{shivaDrawn?.WeaponVfx?.PrimaryColor.Z:F2})");
+
+vfxState.WeaponsSheathed = true;
+var shivaSheathed = modelDec.DecodeCharacter(vfxState, equipment).FirstOrDefault(p => p.PartSlot == "Weapon_MainHand");
+Assert(shivaSheathed is not null && shivaSheathed.WeaponVfx is null,
+    "Weapon AVFX glow turns off automatically when weapon is sheathed");
+
+// 22b. Animated Weapon Skeleton & weapon.pap clips (Arcanist/Summoner Grimoire open/close!)
+var grimoire = equipment.SearchWeapons(false, "Weathered Grimoire", null, 5).FirstOrDefault();
+Assert(grimoire is not null, "Found Arcanist Weathered Grimoire");
+var bookState = new CharacterState { Clan = XivClan.SeekerOfTheSun, Gender = XivGender.Female, WeaponsSheathed = false };
+bookState.MainHand.Item = grimoire;
+var bookPart = modelDec.DecodeCharacter(bookState, equipment).FirstOrDefault(p => p.PartSlot == "Weapon_MainHand");
+Assert(bookPart?.WeaponSkeleton is { Bones.Count: >= 4 } && bookPart.WeaponSkeleton.FindBone("n_page_l") >= 0 && bookPart.WeaponSkeleton.FindBone("n_page_r") >= 0,
+    $"Arcanist Grimoire loads dedicated weapon skeleton ({bookPart?.WeaponSkeleton?.Bones.Count} bones incl. n_page_l / n_page_r)");
+
+var bookOpenIdle = splineDec.DecodeWeaponClip(bookPart!.WeaponModelId, bookPart.WeaponBodyId, "cbbw_id0", bookPart.FallbackWeaponModelId);
+var bookClosedIdle = splineDec.DecodeWeaponClip(bookPart.WeaponModelId, bookPart.WeaponBodyId, "cbnw_id0", bookPart.FallbackWeaponModelId);
+var bookDrawAnim = splineDec.DecodeWeaponClip(bookPart.WeaponModelId, bookPart.WeaponBodyId, "cbbw_activ", bookPart.FallbackWeaponModelId);
+var bookSheatheAnim = splineDec.DecodeWeaponClip(bookPart.WeaponModelId, bookPart.WeaponBodyId, "cbbw_deact", bookPart.FallbackWeaponModelId);
+Assert(bookOpenIdle is not null && bookClosedIdle is not null && bookDrawAnim is not null && bookSheatheAnim is not null,
+    $"Grimoire weapon.pap clips decoded cleanly (open={bookOpenIdle?.Duration:F2}s, closed={bookClosedIdle?.Duration:F2}s, draw={bookDrawAnim?.Duration:F2}s, sheathe={bookSheatheAnim?.Duration:F2}s)");
+
+var charDrawBook = splineDec.DecodeDrawOrSheatheClip(801, "bt_2bk_emp", draw: true);
+var charSheatheBook = splineDec.DecodeDrawOrSheatheClip(801, "bt_2bk_emp", draw: false);
+Assert(charDrawBook is not null && charSheatheBook is not null,
+    $"Character per-job Draw/Sheathe animations decoded cleanly for bt_2bk_emp (draw={charDrawBook?.Duration:F2}s, sheathe={charSheatheBook?.Duration:F2}s)");
+
+float sheatheHandOff = splineDec.EstimateWeaponHandOffTime(charSheatheBook!, skel, "n_buki_r", "j_buki2_kosi_l");
+Assert(sheatheHandOff > 0.10f && sheatheHandOff < charSheatheBook!.Duration * 0.85f,
+    $"FK hand-off timing locates exact mid-clip sheath contact ({sheatheHandOff:F2}s / {charSheatheBook!.Duration:F2}s)");
+
+// 22c. Per-job Victory Pose / Battle Stance (RequiresWeapon + UsesWeaponFolder), Unarmed Combat Emotes, No Limit Breaks & Skill Filtering
+var victoryEmote = emotes.SearchEmotes("Victory", 10).FirstOrDefault(e => e.TimelineKey.Contains("battle03", StringComparison.OrdinalIgnoreCase));
+var battleStanceEmote = emotes.SearchEmotes("Battle Stance", 10).FirstOrDefault(e => e.TimelineKey.Contains("battle02", StringComparison.OrdinalIgnoreCase));
+var boxEmote = emotes.SearchEmotes("Box", 10, EmoteGroup.Combat).FirstOrDefault(e => e.Name.Equals("Box", StringComparison.OrdinalIgnoreCase));
+var powerUpEmote = emotes.SearchEmotes("Power Up", 10, EmoteGroup.Combat).FirstOrDefault();
+Assert(victoryEmote is not null && victoryEmote.RequiresWeapon && victoryEmote.UsesWeaponFolder && victoryEmote.KeepWeaponsVisible &&
+       battleStanceEmote is not null && battleStanceEmote.RequiresWeapon && battleStanceEmote.UsesWeaponFolder && battleStanceEmote.KeepWeaponsVisible,
+    "Victory Pose (battle03) and Battle Stance (battle02) require an equipped weapon and resolve per-job bt_* folders");
+Assert(boxEmote is not null && !boxEmote.KeepWeaponsVisible && !boxEmote.RequiresWeapon &&
+       powerUpEmote is not null && !powerUpEmote.KeepWeaponsVisible && !powerUpEmote.RequiresWeapon,
+    "Unarmed emotes in Combat & Victory (Box, Power Up) hide equipped weapons cleanly");
+
+string? pldVictoryPap = emotes.ResolvePapForRace(801, victoryEmote!.TimelineKey, AtchService.GetBattleAnimFolder(pldSword));
+string? smnVictoryPap = emotes.ResolvePapForRace(801, victoryEmote.TimelineKey, AtchService.GetBattleAnimFolder(grimoire));
+Assert(pldVictoryPap is not null && pldVictoryPap.Contains("bt_swd_sld") &&
+       smnVictoryPap is not null && smnVictoryPap.Contains("bt_2bk_emp") && pldVictoryPap != smnVictoryPap,
+    $"Victory Pose resolves job-specific animations per equipped weapon (PLD={pldVictoryPap}, SMN={smnVictoryPap})");
+
+int combatSkillTotal = emotes.GetCountByGroup(EmoteGroup.CombatSkills);
+int noWepSkills = emotes.GetCountByGroup(EmoteGroup.CombatSkills, equippedWeapon: null, filterCombatByWeapon: true);
+var allCombatSkills = emotes.SearchEmotes(null, 2000, EmoteGroup.CombatSkills);
+var pldSkills = emotes.SearchEmotes(null, 2000, EmoteGroup.CombatSkills, equippedWeapon: pldSword, filterCombatByWeapon: true);
+var smnSkills = emotes.SearchEmotes(null, 2000, EmoteGroup.CombatSkills, equippedWeapon: grimoire, filterCombatByWeapon: true);
+Assert(!allCombatSkills.Any(s => s.JobAbbreviation == "LB" || s.TimelineKey.Contains("limitbreak/", StringComparison.OrdinalIgnoreCase)),
+    "Limit Breaks excluded cleanly from Combat Skills list");
+Assert(combatSkillTotal >= 550 && noWepSkills == 0 && pldSkills.Count >= 15 && smnSkills.Count >= 15 &&
+       pldSkills.All(s => s.JobAbbreviation is "PLD" or "GLA") &&
+       smnSkills.All(s => s.JobAbbreviation is "SMN" or "ACN" or "SCH"),
+    $"Combat skills filtered strictly by equipped weapon (total={combatSkillTotal}, unarmed={noWepSkills}, PLD={pldSkills.Count}, SMN/SCH={smnSkills.Count})");
+
+var sampleSocial = emotes.SearchEmotes("Wave", maxResults: 10).FirstOrDefault(e => e.Group == EmoteGroup.Social);
+Assert(sampleSocial is not null && !sampleSocial.KeepWeaponsVisible && !sampleSocial.RequiresWeapon,
+    $"Non-combat emote ({sampleSocial?.Name}) hides weapons until Stop and does not require a weapon");
+
+// 22d. Combat Skill Animation + Real .tmb/.avfx/.atex Spell & Weaponskill VFX Decoding
+var goringBlade = pldSkills.FirstOrDefault(s => s.Name.Contains("Goring Blade", StringComparison.OrdinalIgnoreCase)) ?? pldSkills[0];
+var ruinSpell = smnSkills.FirstOrDefault(s => s.Name.Contains("Ruin", StringComparison.OrdinalIgnoreCase)) ?? smnSkills[0];
+var decodedSkillAnim = splineDec.DecodePap(goringBlade.PapPath, goringBlade.Name);
+var skillVfx = AvfxGlowDecoder.DecodeSkillVfx(game, goringBlade, texDec);
+var spellVfx = AvfxGlowDecoder.DecodeSkillVfx(game, ruinSpell, texDec);
+Assert(decodedSkillAnim is not null && decodedSkillAnim.Duration > 0.05f && decodedSkillAnim.Tracks.Count > 5,
+    $"Combat skill animation decoded cleanly ({goringBlade.Name}: {decodedSkillAnim?.Duration:F2}s, {decodedSkillAnim?.Tracks.Count} bone tracks)");
+Assert(skillVfx is not null && skillVfx.SourceAvfxPaths.Length > 0 && skillVfx.StreamTexture is not null &&
+       spellVfx is not null && spellVfx.CircleTexture is not null && spellVfx.ParticleTexture is not null,
+    $"Combat skill & spell VFX decode real FFXIV .atex textures ({goringBlade.Name} stream={skillVfx?.StreamTexture?.Width}x{skillVfx?.StreamTexture?.Height}, {ruinSpell.Name} circle={spellVfx?.CircleTexture?.Width}x{spellVfx?.CircleTexture?.Height})");
+
+// 23. Slash Command Search, Emote VFX (Divine Tiara incl. 3D AVFX Modl) & Emote Props (Devour Taco C198)
+var byVpose = emotes.SearchEmotes("/vpose", 10);
+var byTacoCmd = emotes.SearchEmotes("/devourtaco", 10);
+var byTiaraCmd = emotes.SearchEmotes("/divinetiara", 10);
+var byIceheart = emotes.SearchEmotes("iceheart", 10);
+Assert(byVpose.Any(e => e.Name == "Victory") &&
+       byTacoCmd.Any(e => e.Name == "Devour Taco") &&
+       byTiaraCmd.Any(e => e.Name == "Divine Tiara") &&
+       byIceheart.Any(e => e.Name == "Diamond Dust"),
+    "Emote search matches official slash commands with or without leading '/' (/vpose, /devourtaco, /divinetiara, iceheart)");
+
+var divineTiara = byTiaraCmd.First(e => e.Name == "Divine Tiara");
+string? tiaraPap = emotes.ResolvePapForRace(801, divineTiara.TimelineKey, "bt_swd_sld");
+var tiaraAnim = splineDec.DecodePap(tiaraPap!, divineTiara.Name);
+var tiaraVfx = tiaraAnim is not null ? AvfxGlowDecoder.DecodeEmoteVfx(game, tiaraAnim.EmbeddedAvfxPaths, divineTiara.Name, texDec) : null;
+Assert(tiaraAnim is not null && tiaraAnim.EmbeddedAvfxPaths.Count > 0 &&
+       tiaraVfx is not null && tiaraVfx.Models is { Count: >= 1 } && tiaraVfx.Models[0].Positions.Length >= 300,
+    $"Divine Tiara emote decodes embedded AVFX + real 3D Modl geometry ({tiaraVfx?.Models?[0].Positions.Length} verts, {tiaraVfx?.Models?[0].Indices.Length / 3} tris)");
+
+var devourTaco = byTacoCmd.First(e => e.Name == "Devour Taco");
+var tacoAnim = splineDec.DecodePap(devourTaco.PapPath, devourTaco.Name);
+Assert(tacoAnim is not null && tacoAnim.EmoteProps.Count == 1 &&
+       tacoAnim.EmoteProps[0].WeaponId == 9901 && tacoAnim.EmoteProps[0].BodyId == 41,
+    $"Devour Taco .pap TMB extracts C198 taco prop cleanly (w{tacoAnim?.EmoteProps[0].WeaponId:D4}b{tacoAnim?.EmoteProps[0].BodyId:D4} -> {tacoAnim?.EmoteProps[0].AttachBoneName})");
+
+var tacoPart = modelDec.DecodeEmoteProp(tacoAnim!.EmoteProps[0], targetRaceCode: 801, equipmentCatalog: equipment);
+Assert(tacoPart is not null && tacoPart.Meshes.Sum(m => m.Indices.Length / 3) > 1000 &&
+       MathF.Abs(tacoPart.AttachLocalScale.X - 0.85f) < 0.02f,
+    $"Devour Taco 3D prop decoded with racial .atch scale ({tacoPart?.Meshes.Sum(m => m.Indices.Length / 3)} tris, scale={tacoPart?.AttachLocalScale.X:F2}x for c0801)");
+
+// 24. Multi-Stage _start -> _loop Emotes (/bouquet kneeling!), Timed C010 Facial Cues, Prop Bone Tracks & All-Categories Filter
+var bouquetEmote = emotes.SearchEmotes("/bouquet", 10).FirstOrDefault(e => e.Name == "Bouquet");
+Assert(bouquetEmote is not null &&
+       bouquetEmote.StartTimelineKey == "emote_sp/sp62_start" &&
+       bouquetEmote.TimelineKey == "emote_sp/sp62_loop" &&
+       !string.IsNullOrEmpty(bouquetEmote.StartPapPath),
+    $"Bouquet emote exposes paired intro->loop timelines ({bouquetEmote?.StartTimelineKey} -> {bouquetEmote?.TimelineKey})");
+
+var bouquetStartAnim = splineDec.DecodePap(bouquetEmote!.StartPapPath!, "BouquetStart");
+var bouquetLoopAnim = splineDec.DecodePap(bouquetEmote.PapPath, "BouquetLoop");
+BoneAnimationTrack? bqHara = null;
+BoneAnimationTrack? bqBuki = null;
+bool hasBqTracks = bouquetStartAnim is not null && bouquetLoopAnim is not null &&
+    bouquetStartAnim.Tracks.TryGetValue("n_hara", out bqHara) &&
+    bouquetLoopAnim.Tracks.TryGetValue("n_buki_r", out bqBuki);
+Assert(hasBqTracks &&
+       bqHara!.Positions[0].Y > 0.95f && bqHara.Positions[^1].Y < 0.65f &&
+       bqBuki!.HasPosition && bqBuki.Positions[0].Y > 0.15f,
+    $"Bouquet intro kneels ({bqHara?.Positions[0].Y:F2}m -> {bqHara?.Positions[^1].Y:F2}m) and loop carries animated n_buki_r prop offset ({bqBuki?.Positions[0].Y:F3}m)");
+
+var gulpEmote = emotes.SearchEmotes("Gridanian Gulp", 10).FirstOrDefault();
+var gulpAnim = gulpEmote is not null ? splineDec.DecodePap(gulpEmote.PapPath, gulpEmote.Name) : null;
+Assert(gulpAnim is not null && gulpAnim.FacialCues.Count >= 6 &&
+       tacoAnim.FacialCues.Count >= 10 &&
+       tacoAnim.FacialCues.Any(c => c.ClipName == "cfxf_eat_paku") &&
+       tacoAnim.FacialCues.Any(c => c.ClipName == "cfxf_eat_mogu"),
+    $"Timed C010 facial cues extracted accurately (Gridanian Gulp={gulpAnim?.FacialCues.Count}, Devour Taco={tacoAnim.FacialCues.Count})");
+
+var eatPakuFace = splineDec.DecodeFacialClip(801, 2, "cfxf_eat_paku");
+var eatMoguFace = splineDec.DecodeFacialClip(801, 2, "cfxf_eat_mogu");
+var bubbleFace = splineDec.DecodeFacialClip(801, 2, "cfxf_emot_bubble");
+var satisfiedFace = splineDec.DecodeFacialClip(801, 2, "cfxf_satisfied");
+Assert(eatPakuFace is not null && eatMoguFace is not null && bubbleFace is not null && satisfiedFace is not null &&
+       eatPakuFace.Duration is >= 0.50f and <= 0.65f &&
+       eatMoguFace.Duration is >= 0.55f and <= 0.65f,
+    $"All emote facial cues decode with natural single-cycle eating duration (paku={eatPakuFace?.Duration:F2}s, mogu={eatMoguFace?.Duration:F2}s)");
+
+var regularOnlyEmotes = emotes.SearchEmotes(null, 2000, groupFilter: null, equippedWeapon: pldSword, filterCombatByWeapon: true, includeCombatSkills: false);
+var distinctRegularGroups = regularOnlyEmotes.Select(e => e.Group).Distinct().ToHashSet();
+Assert(!distinctRegularGroups.Contains(EmoteGroup.CombatSkills) &&
+       distinctRegularGroups.Contains(EmoteGroup.Social) &&
+       distinctRegularGroups.Contains(EmoteGroup.Reactions) &&
+       distinctRegularGroups.Contains(EmoteGroup.Dances) &&
+       distinctRegularGroups.Contains(EmoteGroup.Poses) &&
+       distinctRegularGroups.Contains(EmoteGroup.Combat) &&
+       distinctRegularGroups.Contains(EmoteGroup.Special),
+    $"All-Categories query includes all 6 regular emote categories ({regularOnlyEmotes.Count} emotes) and excludes CombatSkills cleanly");
+
+// 25. Divine Arm / Disk / Tiara Luminous Orb AVFX BindPoints + In-Game Idle & /cpose (Stand, Sit Chair/Ground, Lie, Battle)
+var divineArm = emotes.SearchEmotes("Divine Arm", 5).FirstOrDefault(e => e.Name == "Divine Arm");
+var divineDisk = emotes.SearchEmotes("Divine Disk", 5).FirstOrDefault(e => e.Name == "Divine Disk");
+var armAnim = divineArm is not null ? splineDec.DecodePap(emotes.ResolvePapForRace(801, divineArm.TimelineKey, "bt_swd_sld")!, divineArm.Name) : null;
+var diskAnim = divineDisk is not null ? splineDec.DecodePap(emotes.ResolvePapForRace(801, divineDisk.TimelineKey, "bt_swd_sld")!, divineDisk.Name) : null;
+var armVfx = armAnim is not null ? AvfxGlowDecoder.DecodeEmoteVfx(game, armAnim.EmbeddedAvfxPaths, divineArm!.Name, texDec) : null;
+var diskVfx = diskAnim is not null ? AvfxGlowDecoder.DecodeEmoteVfx(game, diskAnim.EmbeddedAvfxPaths, divineDisk!.Name, texDec) : null;
+Assert(armVfx is not null && armVfx.BindPoints is { Count: >= 1 } && armVfx.BindPoints.Any(b => b.BindPointId == 32) && armVfx.FlareTexture is not null &&
+       diskVfx is not null && diskVfx.BindPoints is { Count: >= 2 } && diskVfx.FlareTexture is not null &&
+       tiaraVfx is not null && tiaraVfx.BindPoints is { Count: >= 3 } && tiaraVfx.BindPoints.Any(b => b.BindPointId == 25) && tiaraVfx.FlareTexture is not null,
+    $"Divine Arm/Disk/Tiara AVFX decode luminous orb BindPoints & starburst flare texture (Arm={armVfx?.BindPoints?.Count}, Disk={diskVfx?.BindPoints?.Count}, Tiara={tiaraVfx?.BindPoints?.Count})");
+
+var standIdle = splineDec.DecodeInGameIdleClip(801, weaponBtFolder: null);
+var pldBattleIdle = splineDec.DecodeInGameIdleClip(801, weaponBtFolder: "bt_swd_sld");
+Assert(standIdle is not null && standIdle.Tracks.Count > 50 &&
+       pldBattleIdle is not null && pldBattleIdle.Tracks.Count > 50,
+    $"In-Game default idle clips decode cleanly (Standing={standIdle?.Tracks.Count} tracks, PLD Battle={pldBattleIdle?.Tracks.Count} tracks)");
+
+var standPoses = splineDec.GetInGameIdlePoseOptions(801, IdleStance.Standing, weaponDrawn: false);
+var sitChairPoses = splineDec.GetInGameIdlePoseOptions(801, IdleStance.SitChair, weaponDrawn: false);
+var sitGroundPoses = splineDec.GetInGameIdlePoseOptions(801, IdleStance.SitGround, weaponDrawn: false);
+var liePoses = splineDec.GetInGameIdlePoseOptions(801, IdleStance.LieDown, weaponDrawn: false);
+var battlePoses = splineDec.GetInGameIdlePoseOptions(801, IdleStance.Standing, weaponDrawn: true, weaponBtFolder: "bt_swd_sld");
+Assert(standPoses.Count >= 7 && sitChairPoses.Count >= 5 && sitGroundPoses.Count >= 4 && liePoses.Count >= 3 && battlePoses.Count >= 2,
+    $"In-Game /cpose options enumerated cleanly (Stand={standPoses.Count}, SitChair={sitChairPoses.Count}, SitGround={sitGroundPoses.Count}, Lie={liePoses.Count}, Battle={battlePoses.Count})");
+
+// Verify facial cues on /cpose loops (sleeping/lying closed eyes & battle /cpose serious expression)
+var lieSleepOpt = liePoses.FirstOrDefault(o => o.LoopPapPath.Contains("l_pose02", StringComparison.OrdinalIgnoreCase));
+var battleCposeOpt = battlePoses.FirstOrDefault(o => o.LoopPapPath.Contains("b_pose01", StringComparison.OrdinalIgnoreCase));
+var lieSleepAnim = lieSleepOpt is not null ? splineDec.DecodePap(lieSleepOpt.LoopPapPath, "l_pose02") : null;
+var battleCposeAnim = battleCposeOpt is not null ? splineDec.DecodePap(battleCposeOpt.LoopPapPath, "b_pose01") : null;
+var sleepFace = splineDec.DecodeFacialClip(801, 2, "cfxf_sleep");
+var saluteFace = splineDec.DecodeFacialClip(801, 2, "cfxf_salute");
+Assert(lieSleepAnim is not null && lieSleepAnim.FacialCues.Any(c => c.ClipName == "cfxf_sleep") &&
+       battleCposeAnim is not null && battleCposeAnim.FacialCues.Any(c => c.ClipName == "cfxf_salute") &&
+       sleepFace is not null && saluteFace is not null,
+    "In-Game /cpose loops decode synchronized facial cues (l_pose02 cfxf_sleep, b_pose01 cfxf_salute)");
+
 Console.WriteLine($"\nALL {passed} CHECKS PASSED!");

@@ -95,6 +95,175 @@ public sealed class HavokSplineDecoder
         return tailOnly.Tracks.Count > 0 ? tailOnly : null;
     }
 
+    /// <summary>
+    /// Decodes FFXIV's official standing idle (cbnm_id0) or per-weapon battle idle (cbbm_id0)
+    /// from resident/idle.pap with cross-race fallback and racial tail merging.
+    /// </summary>
+    public DecodedAnimation? DecodeInGameIdleClip(int raceCode, string? weaponBtFolder = null)
+    {
+        bool drawn = !string.IsNullOrWhiteSpace(weaponBtFolder) &&
+                     !weaponBtFolder.Equals("bt_common", StringComparison.OrdinalIgnoreCase);
+        string folder = drawn ? weaponBtFolder! : "bt_common";
+        string clipName = drawn ? "cbbm_id0" : "cbnm_id0";
+        string label = drawn ? "Battle Idle" : "Standing Idle";
+
+        int[] fallbacks = raceCode == 101
+            ? [101, 201]
+            : raceCode % 200 == 1
+                ? [raceCode, 101, 201]
+                : [raceCode, 201, 101];
+
+        DecodedAnimation? fullBody = null;
+        DecodedAnimation? racialOverlay = null;
+
+        foreach (int rc in fallbacks)
+        {
+            string papPath = $"chara/human/c{rc:D4}/animation/a0001/{folder}/resident/idle.pap";
+            if (!_data.FileExists(papPath))
+                continue;
+
+            var skel = _skeletons.GetBaseSkeleton(rc);
+            if (skel is null) continue;
+
+            var decoded = DecodeClipFromPap(papPath, skel, clipNameFilter: clipName, label, rc)
+                       ?? DecodeClipFromPap(papPath, skel, clipNameFilter: null, label, rc);
+            if (decoded is null) continue;
+
+            if (decoded.Tracks.Count >= 20)
+            {
+                fullBody = decoded;
+                break;
+            }
+            if (rc == raceCode && racialOverlay is null)
+                racialOverlay = decoded;
+        }
+
+        if (fullBody is null)
+            return racialOverlay;
+
+        if (racialOverlay is not null)
+        {
+            foreach (var (boneName, track) in racialOverlay.Tracks)
+            {
+                if (boneName.Contains("sippo", StringComparison.OrdinalIgnoreCase) ||
+                    boneName.Contains("zer", StringComparison.OrdinalIgnoreCase))
+                    fullBody.Tracks[boneName] = track;
+            }
+        }
+        return fullBody;
+    }
+
+    /// <summary>
+    /// Enumerates all official FFXIV in-game idle + /cpose (Change Pose) animations available for the
+    /// given race, weapon drawn state, weapon battle folder, and posture (Standing / Sit Chair / Sit Ground / Lie Down).
+    /// </summary>
+    public List<ChangePoseOption> GetInGameIdlePoseOptions(
+        int raceCode,
+        IdleStance stance,
+        bool weaponDrawn,
+        string? weaponBtFolder = null)
+    {
+        var list = new List<ChangePoseOption>();
+        int[] fallbacks = raceCode == 101
+            ? [101, 201]
+            : raceCode % 200 == 1
+                ? [raceCode, 101, 201]
+                : [raceCode, 201, 101];
+
+        string? FindPap(string folder, string key)
+        {
+            foreach (int rc in fallbacks)
+            {
+                string p = $"chara/human/c{rc:D4}/animation/a0001/{folder}/{key}.pap";
+                if (_data.FileExists(p))
+                    return p;
+            }
+            return null;
+        }
+
+        if (weaponDrawn && !string.IsNullOrWhiteSpace(weaponBtFolder))
+        {
+            // Drawn weapon: Pose 0 = job battle idle (cbbm_id0), Pose 1..2 = b_pose01_loop / b_pose02_loop
+            string? idlePath = FindPap(weaponBtFolder, "resident/idle");
+            if (idlePath is not null)
+                list.Add(new ChangePoseOption(0, "Padrão", null, idlePath, "cbbm_id0"));
+
+            for (int n = 1; n <= 2; n++)
+            {
+                string? lp = FindPap(weaponBtFolder, $"emote/b_pose{n:D2}_loop");
+                if (lp is null) continue;
+                string? sp = FindPap(weaponBtFolder, $"emote/b_pose{n:D2}_start");
+                list.Add(new ChangePoseOption(list.Count, $"/cpose {n}", sp, lp));
+            }
+            return list;
+        }
+
+        switch (stance)
+        {
+            case IdleStance.Standing:
+            {
+                string? idlePath = FindPap("bt_common", "resident/idle");
+                if (idlePath is not null)
+                    list.Add(new ChangePoseOption(0, "Padrão", null, idlePath, "cbnm_id0"));
+                for (int n = 1; n <= 7; n++)
+                {
+                    string? lp = FindPap("bt_common", $"emote/pose{n:D2}_loop");
+                    if (lp is null) continue;
+                    string? sp = FindPap("bt_common", $"emote/pose{n:D2}_start");
+                    list.Add(new ChangePoseOption(list.Count, $"/cpose {n}", sp, lp));
+                }
+                break;
+            }
+            case IdleStance.SitChair:
+            {
+                string? baseSit = FindPap("bt_common", "emote/sit");
+                string? baseStart = FindPap("bt_common", "event_base/event_base_chair_start");
+                if (baseSit is not null)
+                    list.Add(new ChangePoseOption(0, "Padrão", baseStart, baseSit));
+                for (int n = 1; n <= 5; n++)
+                {
+                    string? lp = FindPap("bt_common", $"emote/s_pose{n:D2}_loop");
+                    if (lp is null) continue;
+                    string? sp = FindPap("bt_common", $"emote/s_pose{n:D2}_start");
+                    list.Add(new ChangePoseOption(list.Count, $"/cpose {n}", sp, lp));
+                }
+                break;
+            }
+            case IdleStance.SitGround:
+            {
+                string? baseJmn = FindPap("bt_common", "emote/jmn");
+                string? baseStart = FindPap("bt_common", "event_base/event_base_ground_start");
+                if (baseJmn is not null)
+                    list.Add(new ChangePoseOption(0, "Padrão", baseStart, baseJmn));
+                for (int n = 1; n <= 5; n++)
+                {
+                    string? lp = FindPap("bt_common", $"emote/j_pose{n:D2}_loop");
+                    if (lp is null) continue;
+                    string? sp = FindPap("bt_common", $"emote/j_pose{n:D2}_start");
+                    list.Add(new ChangePoseOption(list.Count, $"/cpose {n}", sp, lp));
+                }
+                break;
+            }
+            case IdleStance.LieDown:
+            {
+                string? baseLie = FindPap("bt_common", "emote/bed_liedown_loop");
+                string? baseStart = FindPap("bt_common", "emote/bed_liedown_start");
+                if (baseLie is not null)
+                    list.Add(new ChangePoseOption(0, "Padrão", baseStart, baseLie));
+                for (int n = 1; n <= 4; n++)
+                {
+                    string? lp = FindPap("bt_common", $"emote/l_pose{n:D2}_loop");
+                    if (lp is null) continue;
+                    string? sp = FindPap("bt_common", $"emote/l_pose{n:D2}_start");
+                    list.Add(new ChangePoseOption(list.Count, $"/cpose {n}", sp, lp));
+                }
+                break;
+            }
+        }
+
+        return list;
+    }
+
     private DecodedAnimation? DecodePapSingle(string papPath, string animName)
     {
         var raw = _data.GetFile<FileResource>(papPath);
@@ -133,7 +302,10 @@ public sealed class HavokSplineDecoder
         }
 
         if (result is not null)
+        {
             ExtractLinkedFacialClips(raw.Data, result.LinkedFacialClips);
+            ExtractEmbeddedTmbMetadata(raw.Data, result.EmbeddedAvfxPaths, result.EmoteProps, result.FacialCues);
+        }
 
         return result;
     }
@@ -154,6 +326,11 @@ public sealed class HavokSplineDecoder
         string shortName = normalized.StartsWith("cfxf_", StringComparison.Ordinal)
             ? normalized[5..]
             : normalized;
+        // Special emote facial clips like cfxf_emot_bubble / cfxf_emot_mogchicken / cfxf_emot_sparkeyes
+        // are stored in nonresident/{stem}.pap without the "emot_" prefix!
+        string? emotStripped = shortName.StartsWith("emot_", StringComparison.Ordinal)
+            ? shortName[5..]
+            : null;
 
         int[] raceCandidates = raceCode is 101 or 201
             ? [raceCode, raceCode == 101 ? 201 : 101]
@@ -178,7 +355,18 @@ public sealed class HavokSplineDecoder
                     return anim;
             }
 
-            // 2. Try resident/face.pap (contains cfxb_blink1, cfxf_angry, cfxf_bow, cfxf_clench, cfxf_salute, etc.)
+            if (emotStripped is not null)
+            {
+                string strippedPath = $"chara/human/c{rc:D4}/animation/f{fId:D4}/nonresident/{emotStripped}.pap";
+                if (_data.FileExists(strippedPath))
+                {
+                    var anim = DecodeClipFromPap(strippedPath, faceSkel, clipNameFilter: null, displayName ?? emotStripped, rc);
+                    if (anim is not null)
+                        return anim;
+                }
+            }
+
+            // 2. Try resident/face.pap (contains cfxb_blink1, cfxf_angry, cfxf_bow, cfxf_clench, cfxf_salute, cfxl_lip_*, etc.)
             string resPath = $"chara/human/c{rc:D4}/animation/f{fId:D4}/resident/face.pap";
             if (_data.FileExists(resPath))
             {
@@ -186,9 +374,41 @@ public sealed class HavokSplineDecoder
                 if (anim is not null)
                     return anim;
 
-                if (!normalized.StartsWith("cfxf_", StringComparison.Ordinal) && !normalized.StartsWith("cfxb_", StringComparison.Ordinal))
+                if (!normalized.StartsWith("cfxf_", StringComparison.Ordinal) &&
+                    !normalized.StartsWith("cfxb_", StringComparison.Ordinal) &&
+                    !normalized.StartsWith("cfxl_", StringComparison.Ordinal))
                 {
                     anim = DecodeClipFromPap(resPath, faceSkel, clipNameFilter: "cfxf_" + shortName, displayName ?? shortName, rc);
+                    if (anim is not null)
+                        return anim;
+                }
+
+                // Eating bite (cfxf_eat_paku) and chew (cfxf_eat_mogu) synthesize a single smooth, natural
+                // open-bite (0.57s) or gentle chew (0.60s) cycle calibrated directly from the target race's
+                // native resident/face.pap jaw/lip rig (never sped-up multi-syllable lip-sync chatter!).
+                if (shortName.Equals("eat_paku", StringComparison.Ordinal))
+                {
+                    anim = DecodeClipFromPap(resPath, faceSkel, clipNameFilter: "cfxl_lip_sho1", displayName ?? "eat_paku", rc);
+                    if (anim is not null)
+                        return BuildSingleCycleEatingClip(anim, displayName ?? "eat_paku", targetDuration: 0.57f, numFrames: 18, amplitude: 0.85f);
+                }
+                else if (shortName.Equals("eat_mogu", StringComparison.Ordinal))
+                {
+                    anim = DecodeClipFromPap(resPath, faceSkel, clipNameFilter: "cfxl_lip_nor1", displayName ?? "eat_mogu", rc);
+                    if (anim is not null)
+                        return BuildSingleCycleEatingClip(anim, displayName ?? "eat_mogu", targetDuration: 0.60f, numFrames: 19, amplitude: 0.40f);
+                }
+                else if (shortName.Equals("sleep", StringComparison.Ordinal))
+                {
+                    // Fallback for cfxf_sleep when nonresident/sleep.pap is absent: peaceful closed eyes (meditate or bow)
+                    string medPath = $"chara/human/c{rc:D4}/animation/f{fId:D4}/nonresident/meditate.pap";
+                    if (_data.FileExists(medPath))
+                    {
+                        anim = DecodeClipFromPap(medPath, faceSkel, clipNameFilter: null, displayName ?? "sleep", rc);
+                        if (anim is not null)
+                            return anim;
+                    }
+                    anim = DecodeClipFromPap(resPath, faceSkel, clipNameFilter: "cfxf_bow", displayName ?? "sleep", rc);
                     if (anim is not null)
                         return anim;
                 }
@@ -196,6 +416,292 @@ public sealed class HavokSplineDecoder
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Extracts the single peak mouth-opening pose from a race's native additive lip-sync clip and generates
+    /// one smooth bell-curve cycle (0 -> peak -> 0) over the exact eating cue duration so biting and chewing
+    /// move at natural speed rather than multi-syllable rapid talking chatter.
+    /// </summary>
+    private static DecodedAnimation BuildSingleCycleEatingClip(
+        DecodedAnimation sourceLip,
+        string displayName,
+        float targetDuration,
+        int numFrames,
+        float amplitude)
+    {
+        // Locate the frame with maximum jaw opening (j_f_ago / j_ago rotation magnitude)
+        int peakFrame = Math.Max(0, sourceLip.NumFrames / 2);
+        if (sourceLip.Tracks.TryGetValue("j_f_ago", out var jawTrack) ||
+            sourceLip.Tracks.TryGetValue("j_ago", out jawTrack))
+        {
+            float maxAngle = -1f;
+            for (int f = 0; f < jawTrack.Rotations.Length; f++)
+            {
+                float w = MathF.Min(1f, MathF.Abs(jawTrack.Rotations[f].W));
+                float angle = 2f * MathF.Acos(w);
+                if (angle > maxAngle)
+                {
+                    maxAngle = angle;
+                    peakFrame = f;
+                }
+            }
+        }
+
+        var result = new DecodedAnimation
+        {
+            Name = displayName,
+            Duration = targetDuration,
+            NumFrames = numFrames,
+            SourceRaceCode = sourceLip.SourceRaceCode,
+            IsAdditive = sourceLip.IsAdditive
+        };
+
+        foreach (var (boneName, srcTrack) in sourceLip.Tracks)
+        {
+            int pf = Math.Clamp(peakFrame, 0, Math.Max(0, srcTrack.Rotations.Length - 1));
+            var peakPos = srcTrack.HasPosition && pf < srcTrack.Positions.Length ? srcTrack.Positions[pf] : Vector3.Zero;
+            var peakRot = srcTrack.HasRotation && pf < srcTrack.Rotations.Length ? srcTrack.Rotations[pf] : Quaternion.Identity;
+            if (peakRot.W < 0f) peakRot = -peakRot;
+            var peakScale = srcTrack.HasScale && pf < srcTrack.Scales.Length ? srcTrack.Scales[pf] : Vector3.One;
+
+            var positions = new Vector3[numFrames];
+            var rotations = new Quaternion[numFrames];
+            var scales = new Vector3[numFrames];
+
+            for (int f = 0; f < numFrames; f++)
+            {
+                float u = numFrames > 1 ? f / (float)(numFrames - 1) : 0.5f;
+                // Smooth single bell curve: 0 at start, smooth peak in middle, 0 at end
+                float s = MathF.Sin(MathF.PI * u);
+                float env = s * s * amplitude;
+
+                positions[f] = srcTrack.HasPosition ? peakPos * env : Vector3.Zero;
+                rotations[f] = srcTrack.HasRotation
+                    ? Quaternion.Normalize(Quaternion.Slerp(Quaternion.Identity, peakRot, env))
+                    : Quaternion.Identity;
+                scales[f] = srcTrack.HasScale
+                    ? Vector3.Lerp(Vector3.One, peakScale, env)
+                    : Vector3.One;
+            }
+
+            result.Tracks[boneName] = new BoneAnimationTrack
+            {
+                BoneName = boneName,
+                HasPosition = srcTrack.HasPosition,
+                HasRotation = srcTrack.HasRotation,
+                HasScale = srcTrack.HasScale,
+                Positions = positions,
+                Rotations = rotations,
+                Scales = scales
+            };
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Decodes a weapon-specific animation clip (e.g. "cbbw_id0" drawn open idle, "cbnw_id0" sheathed closed idle,
+    /// "cbbw_activ" draw/open, "cbbw_deact" sheathe/close, or a combat skill weapon clip) from weapon.pap.
+    /// </summary>
+    public DecodedAnimation? DecodeWeaponClip(
+        ushort weaponId,
+        ushort bodyId,
+        string clipName,
+        ushort fallbackWeaponId = 0)
+    {
+        if (weaponId == 0 || string.IsNullOrWhiteSpace(clipName))
+            return null;
+
+        var wepSkel = _skeletons.GetWeaponSkeleton(weaponId, bodyId);
+        if (wepSkel is null && fallbackWeaponId > 0 && fallbackWeaponId != weaponId)
+            wepSkel = _skeletons.GetWeaponSkeleton(fallbackWeaponId, 1);
+        if (wepSkel is null || wepSkel.Bones.Count <= 2)
+            return null;
+
+        byte[]? papBytes = _data.GetWeaponPapBytes(weaponId);
+        DecodedAnimation? anim = papBytes is not null
+            ? DecodeClipFromBytes(papBytes, wepSkel, clipName, clipName, weaponId)
+            : null;
+
+        if (anim is null && fallbackWeaponId > 0 && fallbackWeaponId != weaponId)
+        {
+            byte[]? fbBytes = _data.GetWeaponPapBytes(fallbackWeaponId);
+            if (fbBytes is not null)
+                anim = DecodeClipFromBytes(fbBytes, wepSkel, clipName, clipName, fallbackWeaponId);
+        }
+
+        return anim;
+    }
+
+    /// <summary>
+    /// Resolves a WeaponTimeline row ID to the actual cbbw_*/cbnw_* clip name inside weapon.pap
+    /// by reading chara/action/{WeaponTimeline.File}.tmb.
+    /// </summary>
+    public string? ResolveWeaponTimelineClipName(uint weaponTimelineId)
+    {
+        if (weaponTimelineId == 0)
+            return null;
+
+        var wtSheet = _data.GetExcelSheet<Lumina.Excel.Sheets.WeaponTimeline>();
+        if (wtSheet is null || !wtSheet.TryGetRow(weaponTimelineId, out var wt))
+            return null;
+
+        string file = wt.File.ToString();
+        if (string.IsNullOrWhiteSpace(file))
+            return null;
+
+        string tmbPath = $"chara/action/{file}.tmb";
+        var raw = _data.GetFile<FileResource>(tmbPath);
+        if (raw is null || raw.Data.Length < 16)
+            return null;
+
+        string ascii = Encoding.ASCII.GetString(raw.Data);
+        // Prefer cbbw_* (combat/active weapon clip) over cbnw_* (normal idle)
+        var match = System.Text.RegularExpressions.Regex.Match(ascii, @"\b(cbbw_[a-zA-Z0-9_]+)\b");
+        if (match.Success)
+            return match.Groups[1].Value;
+
+        match = System.Text.RegularExpressions.Regex.Match(ascii, @"\b(cbnw_[a-zA-Z0-9_]+)\b");
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    /// <summary>
+    /// Decodes the character's official per-job Draw Weapon (cbbp_a_activ) or Sheathe Weapon (cbbp_a_deact)
+    /// animation from {btFolder}/resident/sub.pap (with fallback to event/event_bt_active|deactive.pap).
+    /// </summary>
+    public DecodedAnimation? DecodeDrawOrSheatheClip(int raceCode, string btFolder, bool draw)
+    {
+        if (string.IsNullOrWhiteSpace(btFolder))
+            btFolder = "bt_swd_sld";
+
+        string clipName = draw ? "cbbp_a_activ" : "cbbp_a_deact";
+        string eventFile = draw ? "event/event_bt_active.pap" : "event/event_bt_deactive.pap";
+        string label = draw ? "Draw Weapon" : "Sheathe Weapon";
+
+        int[] raceCandidates = raceCode is 101 or 201
+            ? [raceCode, raceCode == 101 ? 201 : 101]
+            : raceCode % 200 == 1
+                ? [raceCode, 101, 201]
+                : [raceCode, 201, 101];
+
+        foreach (int rc in raceCandidates)
+        {
+            var baseSkel = _skeletons.GetBaseSkeleton(rc);
+            if (baseSkel is null) continue;
+
+            string subPap = $"chara/human/c{rc:D4}/animation/a0001/{btFolder}/resident/sub.pap";
+            if (_data.FileExists(subPap))
+            {
+                var anim = DecodeClipFromPap(subPap, baseSkel, clipName, label, rc);
+                if (anim is not null)
+                    return anim;
+            }
+
+            string evPap = $"chara/human/c{rc:D4}/animation/a0001/{btFolder}/{eventFile}";
+            if (_data.FileExists(evPap))
+            {
+                var anim = DecodePap(evPap, label);
+                if (anim is not null)
+                    return anim;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Evaluates forward kinematics across every frame of a draw/sheathe animation to find the exact
+    /// timestamp where the character's hand bone physically reaches the sheath bone (minimum 3D distance),
+    /// eliminating weapon teleportation during draw/sheathe animations.
+    /// </summary>
+    public float EstimateWeaponHandOffTime(
+        DecodedAnimation anim,
+        XivSkeleton? skeleton,
+        string handBoneName,
+        string sheathBoneName)
+    {
+        if (anim.Duration <= 0.01f || anim.NumFrames < 3)
+            return anim.Duration * 0.40f;
+
+        var skel = skeleton ?? _skeletons.GetBaseSkeleton(anim.SourceRaceCode) ?? _skeletons.GetBaseSkeleton(101);
+        if (skel is null)
+            return anim.Duration * 0.40f;
+
+        int handIdx = skel.FindBone(handBoneName);
+        int sheathIdx = skel.FindBone(sheathBoneName);
+        if (handIdx < 0 || sheathIdx < 0 || handIdx == sheathIdx)
+            return anim.Duration * 0.40f;
+
+        // Precompute parent chains for fast FK evaluation
+        int[] handChain = BuildBoneChain(skel, handIdx);
+        int[] sheathChain = BuildBoneChain(skel, sheathIdx);
+
+        int startFrame = Math.Max(1, (int)(anim.NumFrames * 0.12f));
+        int endFrame = Math.Min(anim.NumFrames - 1, (int)(anim.NumFrames * 0.78f));
+        if (endFrame <= startFrame)
+            return anim.Duration * 0.40f;
+
+        float bestDistSq = float.MaxValue;
+        int bestFrame = (startFrame + endFrame) / 2;
+
+        for (int f = startFrame; f <= endFrame; f++)
+        {
+            Vector3 handPos = EvalBoneWorldPos(skel, anim, handChain, f);
+            Vector3 sheathPos = EvalBoneWorldPos(skel, anim, sheathChain, f);
+            float dSq = Vector3.DistanceSquared(handPos, sheathPos);
+            if (dSq < bestDistSq)
+            {
+                bestDistSq = dSq;
+                bestFrame = f;
+            }
+        }
+
+        float norm = bestFrame / (float)Math.Max(1, anim.NumFrames - 1);
+        return Math.Clamp(norm * anim.Duration, anim.Duration * 0.15f, anim.Duration * 0.78f);
+    }
+
+    private static int[] BuildBoneChain(XivSkeleton skel, int boneIdx)
+    {
+        var chain = new List<int>(12);
+        int cur = boneIdx;
+        int guard = 0;
+        while (cur >= 0 && cur < skel.Bones.Count && guard++ < 64)
+        {
+            chain.Add(cur);
+            cur = skel.Bones[cur].ParentIndex;
+        }
+        chain.Reverse();
+        return chain.ToArray();
+    }
+
+    private static Vector3 EvalBoneWorldPos(XivSkeleton skel, DecodedAnimation anim, int[] chain, int frame)
+    {
+        Matrix4x4 m = Matrix4x4.Identity;
+        foreach (int idx in chain)
+        {
+            var b = skel.Bones[idx];
+            Vector3 pos = b.LocalPos;
+            Quaternion rot = b.LocalRot;
+            Vector3 scale = b.LocalScale;
+
+            if (anim.Tracks.TryGetValue(b.Name, out var tr))
+            {
+                if (tr.HasRotation && tr.Rotations.Length > 0)
+                {
+                    var r = tr.Rotations[Math.Min(frame, tr.Rotations.Length - 1)];
+                    rot = anim.IsAdditive ? Quaternion.Normalize(rot * r) : r;
+                }
+                if (tr.HasPosition && tr.Positions.Length > 0 && b.Name is "n_hara" or "n_root")
+                    pos = tr.Positions[Math.Min(frame, tr.Positions.Length - 1)];
+            }
+
+            var local = Matrix4x4.CreateScale(scale)
+                      * Matrix4x4.CreateFromQuaternion(rot)
+                      * Matrix4x4.CreateTranslation(pos);
+            m = local * m;
+        }
+        return m.Translation;
     }
 
     private DecodedAnimation? DecodeClipFromPap(
@@ -209,10 +715,23 @@ public sealed class HavokSplineDecoder
         if (raw is null || raw.Data.Length < 26)
             return null;
 
-        short clipCount = BitConverter.ToInt16(raw.Data, 8);
-        int infoOff = BitConverter.ToInt32(raw.Data, 14);
-        int havokOff = BitConverter.ToInt32(raw.Data, 18);
-        if (havokOff <= 0 || havokOff + 8 >= raw.Data.Length)
+        return DecodeClipFromBytes(raw.Data, targetSkel, clipNameFilter, displayName, sourceRace);
+    }
+
+    private DecodedAnimation? DecodeClipFromBytes(
+        byte[] rawData,
+        XivSkeleton targetSkel,
+        string? clipNameFilter,
+        string displayName,
+        int sourceRace)
+    {
+        if (rawData.Length < 26)
+            return null;
+
+        short clipCount = BitConverter.ToInt16(rawData, 8);
+        int infoOff = BitConverter.ToInt32(rawData, 14);
+        int havokOff = BitConverter.ToInt32(rawData, 18);
+        if (havokOff <= 0 || havokOff + 8 >= rawData.Length)
             return null;
 
         int targetHkIdx = 0;
@@ -222,11 +741,11 @@ public sealed class HavokSplineDecoder
             for (int i = 0; i < clipCount; i++)
             {
                 int entry = infoOff + i * 40;
-                if (entry + 40 > raw.Data.Length) break;
-                string name = Encoding.ASCII.GetString(raw.Data, entry, 32).TrimEnd('\0');
+                if (entry + 40 > rawData.Length) break;
+                string name = Encoding.ASCII.GetString(rawData, entry, 32).TrimEnd('\0');
                 if (name.Equals(clipNameFilter, StringComparison.OrdinalIgnoreCase))
                 {
-                    targetHkIdx = BitConverter.ToInt16(raw.Data, entry + 34);
+                    targetHkIdx = BitConverter.ToInt16(rawData, entry + 34);
                     break;
                 }
             }
@@ -234,7 +753,7 @@ public sealed class HavokSplineDecoder
                 return null;
         }
 
-        var reader = new HavokTagfileReader(raw.Data, havokOff);
+        var reader = new HavokTagfileReader(rawData, havokOff);
         var objects = reader.ParseAll();
 
         // Prefer hkaAnimationContainer.animations/bindings (exact hkIdx order — critical for multi-clip resident/face.pap!)
@@ -314,6 +833,113 @@ public sealed class HavokSplineDecoder
                 sb.Clear();
             }
         }
+    }
+
+    /// <summary>
+    /// Extracts embedded .avfx VFX paths (e.g. Divine Tiara, Diamond Dust, Megaflare, Zantetsuken, Drink Tea steam)
+    /// and C198 emote prop models (e.g. Devour Taco w9901b0041, Eat Pizza w9901b0033, Read w1961b0001, Tomestone w1960b0001)
+    /// directly from the .pap file's embedded TMB timeline block.
+    /// </summary>
+    private static void ExtractEmbeddedTmbMetadata(
+        byte[] papData,
+        List<string> avfxOutput,
+        List<EmotePropSpec> propsOutput,
+        List<FacialCue> facialCuesOutput)
+    {
+        if (papData.Length < 26)
+            return;
+
+        int tmbOff = BitConverter.ToInt32(papData, 22);
+        if (tmbOff <= 0 || tmbOff >= papData.Length)
+            return;
+
+        string ascii = Encoding.ASCII.GetString(papData, tmbOff, papData.Length - tmbOff);
+
+        // 1. Extract real embedded .avfx paths (skipping camera shake & sync placeholder VFX)
+        var seenAvfx = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (System.Text.RegularExpressions.Match m in
+            System.Text.RegularExpressions.Regex.Matches(ascii, @"vfx/[a-zA-Z0-9_/.-]+\.avfx"))
+        {
+            string p = m.Value;
+            if (p.StartsWith("vfx/camera/", StringComparison.OrdinalIgnoreCase)) continue;
+            if (p.Contains("syncactiontimelineclip", StringComparison.OrdinalIgnoreCase)) continue;
+            if (p.EndsWith("cmws_shoot1c.avfx", StringComparison.OrdinalIgnoreCase)) continue;
+            if (p.EndsWith("cmab_shoot1c.avfx", StringComparison.OrdinalIgnoreCase)) continue;
+            if (seenAvfx.Add(p))
+                avfxOutput.Add(p);
+        }
+
+        // 2. Extract C198 emote prop spawn records:
+        //    [+4..7]=size (>=40), [+28..31]=handSlot (0=MainHand n_buki_r, 1=OffHand n_buki_l),
+        //    [+32..33]=WeaponId, [+34..35]=BodyId, [+36..37]=VariantId
+        var seenProps = new HashSet<(ushort, ushort, string)>();
+        int idx = 0;
+        while ((idx = ascii.IndexOf("C198", idx, StringComparison.Ordinal)) >= 0)
+        {
+            int abs = tmbOff + idx;
+            if (abs + 40 <= papData.Length)
+            {
+                int sz = BitConverter.ToInt32(papData, abs + 4);
+                if (sz >= 40 && sz <= 128 && abs + sz <= papData.Length)
+                {
+                    int handSlot = BitConverter.ToInt32(papData, abs + 28);
+                    ushort wId = BitConverter.ToUInt16(papData, abs + 32);
+                    ushort bId = BitConverter.ToUInt16(papData, abs + 34);
+                    ushort vId = Math.Max((ushort)1, BitConverter.ToUInt16(papData, abs + 36));
+                    if (wId > 0 && bId > 0)
+                    {
+                        string bone = handSlot == 1 ? "n_buki_l" : "n_buki_r";
+                        if (seenProps.Add((wId, bId, bone)))
+                            propsOutput.Add(new EmotePropSpec(wId, bId, vId, bone));
+                    }
+                }
+            }
+            idx += 4;
+        }
+
+        // 3. Extract timed C010 facial expression cues (exact 30fps startFrame, durationFrames, and cfxf_* clip name):
+        //    [+4..7]=size (36..64), [+10..11]=startFrame (u16), [+12..15]=durationFrames (i32),
+        //    [+28..31]=clipFrames (f32: 1.0=pose, >1.0=motion), [+32..35]=strOffset relative to (chunkStart + 8)
+        idx = 0;
+        while ((idx = ascii.IndexOf("C010", idx, StringComparison.Ordinal)) >= 0)
+        {
+            int abs = tmbOff + idx;
+            if (abs + 36 <= papData.Length)
+            {
+                int sz = BitConverter.ToInt32(papData, abs + 4);
+                if (sz >= 36 && sz <= 64 && abs + sz <= papData.Length)
+                {
+                    ushort startFrame = BitConverter.ToUInt16(papData, abs + 10);
+                    int durFrames = BitConverter.ToInt32(papData, abs + 12);
+                    float clipFrames = BitConverter.ToSingle(papData, abs + 28);
+                    int strOffRel = BitConverter.ToInt32(papData, abs + 32);
+                    int strAbs = abs + 8 + strOffRel;
+                    if (strAbs > abs && strAbs < papData.Length && durFrames > 0 && durFrames < 10000)
+                    {
+                        int end = strAbs;
+                        while (end < papData.Length && papData[end] >= 32 && papData[end] < 127 && end - strAbs < 64)
+                            end++;
+                        if (end > strAbs + 5)
+                        {
+                            string clipName = Encoding.ASCII.GetString(papData, strAbs, end - strAbs);
+                            if (clipName.StartsWith("cfxf_", StringComparison.OrdinalIgnoreCase) ||
+                                clipName.StartsWith("cfxl_", StringComparison.OrdinalIgnoreCase))
+                            {
+                                facialCuesOutput.Add(new FacialCue(
+                                    StartTime: startFrame / 30.0f,
+                                    Duration: MathF.Max(0.10f, durFrames / 30.0f),
+                                    ClipName: clipName,
+                                    IsMotionClip: clipFrames > 1.5f));
+                            }
+                        }
+                    }
+                }
+            }
+            idx += 4;
+        }
+
+        if (facialCuesOutput.Count > 1)
+            facialCuesOutput.Sort((a, b) => a.StartTime.CompareTo(b.StartTime));
     }
 
     private static DecodedAnimation? DecodeInterleavedAnimation(

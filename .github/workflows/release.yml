@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading 'v' (e.g. 0.8.1)"
+        description: "Release version without leading 'v' (e.g. 0.9.0)"
         required: true
-        default: "0.8.1"
+        default: "0.9.0"
 
 permissions:
   contents: write
@@ -122,11 +122,16 @@ jobs:
             *(Versão pronta para executar — não precisa instalar Godot nem .NET SDK.)*
 
             ### What's Changed / Novidades nesta versão
-            - **Penumbra Full-Body / `Eqp` Manipulation Compatibility Fix:**
-              - Fixed Penumbra JSON manipulation parsing (`Eqp`, `Eqdp`, `Est`, `Gmp`, `Imc`, and option groups) to accept numeric fields serialized as JSON strings (e.g. `"SetId": "6088"` in TexTools / Penumbra v3 exports) as well as Penumbra v4 enum-flag strings for `Eqp` entries.
-              - Full-body outfit mods that use `Eqp` manipulations (`BodyShowLeg = 0`) now cleanly hide both equipped legs and base smallclothes legs without clipping.
-            - **Documentation & Open-Source Credits Update:**
-              - Updated English, Portuguese (BR), and Japanese READMEs with complete documentation of all features (Glamourer, Penumbra, Brio, Customize+, Complete Armor Sets, Grouped Emotes, Multi-Touch, Xbox Series Controller, 3-Language UI) and direct repository references for all consulted FFXIV open-source plugins.
+            - **Weapons, Accessories & Fashion Accessories:**
+              - Equip Main Hand, Off Hand / Shield (including dual-wield / paired sub-models), Earrings, Necklace, Bracelets, Right/Left Rings, and Dawntrail **Fashion Accessories** (wings, parasols, backpacks, lanterns) directly from game data.
+              - Authentic per-race `.atch` weapon sheathing with **smooth FK hand-off** during per-job draw/sheathe animations (`cbbp_a_activ` / `cbbp_a_deact`), **animated weapon skeletons** (Grimoire pages, Bows, AST Globes, Reaper Scythes, Sage Nouliths, Pictomancer Brushes via `weapon.pap`), and drawn **AVFX weapon glow auras** that automatically turn off when sheathed.
+            - **Combat Skills, Emote VFX & Emote Props:**
+              - Added **611 weapon-filtered Combat Skills** (separated cleanly from *All Categories* in the Animations dropdown) with per-job *Victory Pose* / *Battle Stance* support and automatic weapon hiding during unarmed emotes.
+              - Real FFXIV `.atex` textured spell/skill/emote VFX + decoded 3D `.avfx` `Modl` geometry + bone-bound **luminous orb & starburst flares** (`BPID`) on *Divine Arm*, *Divine Disk*, and *Divine Tiara*.
+              - **53+ Emote Props** via TMB `C198` (e.g. *Devour Taco*, *Eat Pizza*, *Bouquet*, *Gridanian Gulp*, *Drink Tea*, *Read*, *Tomestone*) with animated hand-bone offsets (`n_buki_r`/`n_buki_l`), per-race `.atch` scaling, and multi-bone prop skeletons.
+            - **In-Game Default Idle, Sit, Lie & `/cpose` + Timed Facial Expressions:**
+              - Toggle between **Creator Rest Pose (A-Pose)** and **In-Game Default Idle** (Weapon Drawn battle idle + `/cpose`, or Weapon Sheathed **Stand / Sit Chair / Sit Ground / Lie Down** + all official `/cpose` variants) with direct **pose-to-pose skeleton crossfading** and synchronized facial animations.
+              - Two-stage `*_start` → `*_loop` emote playback (e.g. `/bouquet` kneeling intro, `/devourtaco`, `/gridaniangulp`, dances), timed TMB `C010` facial cues (with natural single-cycle biting/chewing), **slash command search** (`/vpose`, `/devourtaco`, `/divinetiara`), and **authentic darkened eyebrows & charcoal eyelashes** matching FFXIV `_etc_a.mtrl`.
 
             ### Quick Start / Como usar
             1. Download `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` and extract it to any folder.

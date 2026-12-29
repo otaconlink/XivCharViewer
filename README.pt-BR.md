@@ -41,16 +41,19 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 - Detecta automaticamente os presets salvos pelo criador de personagens do jogo (`FFXIV_CHARA_*.dat`) em `Documentos\My Games\FINAL FANTASY XIV - A Realm Reborn` (incluindo pastas sincronizadas no OneDrive e nomes localizados no Windows).
 - Permite abrir qualquer arquivo `.dat` manualmente **e exportar o personagem atual para um arquivo oficial `FFXIV_CHARA_XX.dat` de 212 bytes** compatível com o Criador de Personagens do FFXIV.
 
-### Glamour, Equipamentos, Facewear e Tinturas
-- Catálogo pesquisável com milhares de peças equipáveis (**Cabeça, Tronco, Mãos, Pernas e Pés**), **mais de 2.100 Sets / Armaduras Completas** (equipa todos os slots correspondentes em 1 clique, separados por função) e **Óculos / Facewear do Dawntrail 7.0+ (730+ itens)** equipáveis em paralelo com chapéus e capacetes, com filtro automático de restrições por raça e gênero (`EquipRaceCategory`).
+### Glamour, Armas, Acessórios, Acessórios de Moda e Tinturas
+- Catálogo pesquisável com milhares de peças equipáveis (**Cabeça, Tronco, Mãos, Pernas e Pés**), **mais de 2.100 Sets / Armaduras Completas** (equipa todos os slots correspondentes em 1 clique, separados por função), **Acessórios** (**Brincos, Colar, Braceletes, Anéis Dir./Esq.**), **Armas e Escudos** (Mão Principal, Secundária, armas duplas e pares acoplados), **Acessórios de Moda / Ornamentos** (asas, guarda-chuvas, mochilas) e **Óculos / Facewear do Dawntrail 7.0+ (730+ itens)**, com filtro automático de restrições por raça e gênero (`EquipRaceCategory`).
+- **Armas Autênticas (Embainhar, Esqueletos Animados e Brilho AVFX):** posicionamento oficial por raça via `.atch` com transição suave por FK ao sacar/guardar a arma, esqueletos animados de armas (`weapon.pap` — Grimórios, Arcos, Globos de AST, Foices de RPR, Nouliths de SGE, Pincéis de PCT) e auras luminosas `.avfx` de armas relíquia/primais que desligam automaticamente ao embainhar.
 - **125 tinturas oficiais (`Stain`)** com suporte completo a **2 canais de tintura** (`Dye 1` e `Dye 2`).
 - Suporte aos formatos de material clássico (`characterlegacy.shpk`), Dawntrail (`character.shpk` com ColorSet de 64 bytes, `Roughness` e `Metalness` nativos) e tecidos translúcidos (`characterstockings.shpk`), respeitando a flag `HideBackfaces` do `.mtrl` (`cull_back` vs `cull_disabled`) para eliminar *Z-fighting* em capas e casacos com forro.
 - **Recorte anti-clipping, variantes raciais e `/visor`:** suporte completo aos 64 bits do `equipmentparameter.eqp` (calças/botas, mangas/luvas, ocultação de rosto e óculos em elmos fechados via `HeadShowHead`, ocultação de topo do cabelo `atr_kam` + `shp_hib` sob chapéus, orelhas/chifres de Miqo'te/Elezen/Au Ra/Viera, buraco de cauda racial `atr_tls`/`atr_tlh`), máscaras `.imc` e alternância de **`/visor`** animado/brilho via `gimmickparameter.gmp` e `extra_met.est`.
 
-### Emotes, Expressões Faciais e Editor de Poses
+### Emotes, Skills de Combate, VFX, Props e Postura Padrão / `/cpose`
 - Leitor puro em C# de arquivos **Havok Tagfile v3 e v5** (`.sklb` e `.pap`) com fusão do esqueleto corporal (`b0001`) + esqueleto facial racial (`fXXXX`, ~184 ossos) e suporte a esqueletos customizados de mods.
-- Decodificador completo de `hkaSplineCompressedAnimation` (`POLAR32`, `THREECOMP40`, `THREECOMP48`, sem compressão) para **mais de 250 emotes oficiais agrupados em 6 categorias retráteis** (*Sociais & Saudações*, *Reações & Emoções*, *Danças*, *Poses & Sentar*, *Combate & Vitória*, *Atividades & Especiais*) com filtro por tipo, retargeting de altura entre raças e curvatura/balanço natural da cauda (`resident/idle.pap`).
-- **Animações faciais aditivas:** sincronização automática das expressões ligadas aos emotes (via TMB `cfxf_*`), seletor com **29 expressões faciais** (`/smile`, `/wink`, `/angry`, `/sad`, etc.) e piscar automático dos olhos (`cfxb_blink1`).
+- Decodificador completo de `hkaSplineCompressedAnimation` para **mais de 260 emotes oficiais** (em 6 categorias retráteis, com busca por nome ou **comando `/`** como `/vpose`, `/devourtaco`, `/bouquet`) com introdução em duas etapas (`*_start` → `*_loop`), **611 Habilidades de Combate filtradas pela arma equipada** (em categoria separada), retargeting de altura entre raças e curvatura/balanço natural da cauda (`resident/idle.pap`).
+- **Props de Emotes e VFX Reais (`.avfx` / `.atex`):** decodifica mais de 53 props via TMB `C198` (*Devour Taco*, *Eat Pizza*, *Bouquet*, *Gridanian Gulp*, *Drink Tea*, *Read*, *Tomestone*) com posição animada na mão e escala racial `.atch`, além de VFX com texturas `.atex`, geometria 3D `Modl` e pontos luminosos ancorados em ossos (*Divine Arm*, *Divine Disk*, *Divine Tiara*).
+- **Postura Padrão do Jogo e `/cpose`:** alterna entre **Pose do Criador (A-Pose)** e **Pose Padrão do Jogo** (Idle de combate com arma na mão + `/cpose`, ou arma guardada **Em Pé / Sentar na Cadeira / Sentar no Chão / Deitar** + todas as variantes oficiais de `/cpose`) com *crossfade* direto entre poses e expressões faciais sincronizadas.
+- **Animações faciais cronometradas (`C010`):** sincroniza automaticamente múltiplos eventos faciais ao longo do emote com transições suaves, seletor com **29 expressões faciais** (`/smile`, `/wink`, `/angry`, `/sad`, etc.) e piscar automático dos olhos (`cfxb_blink1`).
 - **Editor manual de poses:** ajuste de rotação por osso (X/Y/Z) sobre a pose base ou emotes pausados, com salvar e carregar poses em JSON.
 
 ### Renderização PBR, 10 Skyboxes e Interface *Aether & Gold*
@@ -130,7 +133,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Tema Aether & Gold, painéis, seletores e modal de recorte
 │       └── Shaders/                 # Shaders PBR (pele, cabelo 1/2-sided, sobrancelhas, olhos, gear, skybox)
 └── tests/
-    └── XivViewer.Core.Tests/        # Suíte de validação (111 testes sobre dados reais do jogo)
+    └── XivViewer.Core.Tests/        # Suíte de validação (152 testes sobre dados reais do jogo)
 ```
 
 ---
@@ -163,7 +166,7 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. (Opcional) Gerar o pacote .zip pronto para Windows x64 localmente
-.\scripts\build-release.ps1 -Version "0.8.1"
+.\scripts\build-release.ps1 -Version "0.9.0"
 ```
 
 Para executar a aplicação pelo editor, abra `src/XivViewer.Godot/project.godot` no **Godot 4.7 (.NET)** e pressione **F5**.

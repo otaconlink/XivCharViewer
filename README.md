@@ -41,16 +41,19 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
 - Automatically detects saved presets (`FFXIV_CHARA_*.dat`) in `Documents\My Games\FINAL FANTASY XIV - A Realm Reborn` (including localized Windows Documents folders and OneDrive paths).
 - Supports importing any `.dat` file in one click **and exporting your current character back into an official 212-byte `FFXIV_CHARA_XX.dat` preset** compatible with the FFXIV Character Creator.
 
-### Glamour, Equipment, Facewear & Dyes
-- Searchable catalog of thousands of equippable items (**Head, Body, Hands, Legs, Feet**), **2,100+ Complete Armor Sets** (equip all matching slots in 1 click, separated by role), and **Dawntrail 7.0+ Facewear / Glasses (`Glasses` sheet, 730+ items)** worn independently alongside hats/helmets, with automatic race/gender restriction filtering (`EquipRaceCategory`).
+### Glamour, Weapons, Accessories, Fashion Accessories & Dyes
+- Searchable catalog of thousands of equippable items (**Head, Body, Hands, Legs, Feet**), **2,100+ Complete Armor Sets** (equip all matching slots in 1 click, separated by role), **Accessories** (**Earrings, Necklace, Bracelets, Right/Left Rings**), **Weapons & Shields** (Main Hand, Off Hand, dual-wield & paired sub-models), **Fashion Accessories / Ornaments** (wings, parasols, backpacks), and **Dawntrail 7.0+ Facewear / Glasses (730+ items)**, with automatic race/gender restriction filtering (`EquipRaceCategory`).
+- **Authentic Weapon Drawing, Sheathing, Skeletons & Glow VFX:** per-race `.atch` sheath placement with smooth FK hand-off draw/sheathe animations, animated weapon skeletons (`weapon.pap` — Grimoires, Bows, AST Globes, Reaper Scythes, Sage Nouliths, Pictomancer Brushes), and drawn `.avfx` relic/primal weapon glow auras that automatically turn off when sheathed.
 - **125 official dyes (`Stain`)** with full **2-channel dye support** (`Dye 1` and `Dye 2`).
 - Supports legacy (`characterlegacy.shpk`), Dawntrail (`character.shpk` 64-byte ColorSet with native `Roughness` and `Metalness`), and sheer fabric (`characterstockings.shpk`) shaders, honoring `.mtrl` `HideBackfaces` culling (`cull_back` vs `cull_disabled`) so double-shell capes and coats render cleanly without Z-fighting.
 - **Automatic anti-clipping, racial variants & `/visor`:** full 64-bit `equipmentparameter.eqp` support (pants/boots, sleeves/gloves, closed full-face helmet face/facewear hiding via `HeadShowHead`, hair crown `atr_kam` + `shp_hib` under hats, Miqo'te/Elezen/Au Ra/Viera ears & horns, racial tail holes `atr_tls`/`atr_tlh`), `.imc` variant masks, and animated/glow headgear **`/visor`** toggle via `gimmickparameter.gmp` & `extra_met.est`.
 
-### Emotes, Facial Expressions & Pose Editor
+### Emotes, Combat Skills, VFX, Props & In-Game Idle / `/cpose`
 - Pure C# **Havok Tagfile v3 & v5** reader (`.sklb` and `.pap`) merging the body skeleton (`b0001`) with racial facial skeletons (`fXXXX`, ~184 bones) and supporting custom community skeletons.
-- Full `hkaSplineCompressedAnimation` decoder (`POLAR32`, `THREECOMP40`, `THREECOMP48`, uncompressed) supporting **250+ official emotes grouped into 6 collapsible categories** (*Social & Greetings*, *Reactions & Emotions*, *Dances*, *Poses & Sitting*, *Combat & Victory*, *Activities & Special*) with category filtering, automatic racial height retargeting, and authentic racial idle tail curves (`resident/idle.pap`).
-- **Additive facial animation:** automatically plays emote-linked facial expressions (via TMB `cfxf_*`), includes **29 selectable facial expressions** (`/smile`, `/wink`, `/angry`, `/sad`, etc.), and automatic eye blinking (`cfxb_blink1`).
+- Full `hkaSplineCompressedAnimation` decoder supporting **260+ official emotes** (grouped into 6 collapsible categories, searchable by name or **slash command** such as `/vpose`, `/devourtaco`, `/bouquet`) with two-stage `*_start` → `*_loop` intros, **611 weapon-filtered Combat Skills** (separate dropdown category), automatic racial height retargeting, and authentic racial idle tail curves (`resident/idle.pap`).
+- **Emote Props & Real `.avfx` / `.atex` VFX:** decodes 53+ TMB `C198` emote props (*Devour Taco*, *Eat Pizza*, *Bouquet*, *Gridanian Gulp*, *Drink Tea*, *Read*, *Tomestone*) with animated hand offsets and per-race `.atch` scaling, plus real `.atex` skill/emote VFX, 3D AVFX `Modl` geometry, and bone-bound luminous orb flares (*Divine Arm*, *Divine Disk*, *Divine Tiara*).
+- **In-Game Default Posture & `/cpose`:** toggle between **Creator Rest Pose (A-Pose)** and **In-Game Default Idle** (Weapon Drawn battle idle + `/cpose`, or Weapon Sheathed **Stand / Sit Chair / Sit Ground / Lie Down** + all official `/cpose` variants) with direct pose-to-pose skeleton crossfading and synchronized facial expressions.
+- **Timed additive facial animation:** evaluates timed TMB `C010` facial cues with smooth crossfading, includes **29 selectable facial expressions** (`/smile`, `/wink`, `/angry`, `/sad`, etc.), and automatic eye blinking (`cfxb_blink1`).
 - **Manual bone pose editor:** adjust X/Y/Z bone rotations over the base pose or paused emotes, with JSON save/load support.
 
 ### PBR Rendering, 10 Skyboxes & *Aether & Gold* UI
@@ -130,7 +133,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Aether & Gold theme, drawers, pickers & crop modal
 │       └── Shaders/                 # PBR shaders (skin, 1/2-sided hair, brows, eyes, gear, skybox)
 └── tests/
-    └── XivViewer.Core.Tests/        # 111-check validation suite against local game data
+    └── XivViewer.Core.Tests/        # 152-check validation suite against local game data
 ```
 
 ---
@@ -163,7 +166,7 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. (Optional) Build a standalone Windows x64 release ZIP locally
-.\scripts\build-release.ps1 -Version "0.8.1"
+.\scripts\build-release.ps1 -Version "0.9.0"
 ```
 
 To run from the editor, open `src/XivViewer.Godot/project.godot` in **Godot 4.7 (.NET)** and press **F5**.
