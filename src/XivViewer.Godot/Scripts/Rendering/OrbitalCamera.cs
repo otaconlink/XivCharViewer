@@ -172,6 +172,67 @@ public partial class OrbitalCamera : Camera3D
         Attributes = _dofAttributes;
     }
 
+    public readonly record struct CameraSnapshot(
+        Vector3 Target, float Distance, float Yaw, float Pitch, float RollDegrees, float Fov,
+        float FramingBiasX, float CurrentBiasX, bool IsFaceFocused,
+        bool DofEnabled, bool DofAutoFocus, float DofManualDistance, float DofTransition, float DofBlurAmount);
+
+    public CameraSnapshot CaptureSnapshot() => new(
+        Target, Distance, Yaw, Pitch, RollDegrees, Fov,
+        FramingBiasX, _currentBiasX, IsFaceFocused,
+        _dofEnabled, _dofAutoFocus, _dofManualDistance, _dofTransition, _dofBlurAmount);
+
+    public void RestoreSnapshot(CameraSnapshot snap)
+    {
+        Target = snap.Target;
+        Distance = snap.Distance;
+        Yaw = snap.Yaw;
+        Pitch = snap.Pitch;
+        RollDegrees = snap.RollDegrees;
+        Fov = snap.Fov;
+        FramingBiasX = snap.FramingBiasX;
+        _currentBiasX = snap.CurrentBiasX;
+        IsFaceFocused = snap.IsFaceFocused;
+        ApplyDofSettings(snap.DofEnabled, snap.DofAutoFocus, snap.DofManualDistance, snap.DofTransition, snap.DofBlurAmount);
+        UpdateTransform();
+    }
+
+    public void SetTurnaroundView(float yawRad, bool faceCloseUp)
+    {
+        FramingBiasX = 0f;
+        _currentBiasX = 0f;
+        RollDegrees = 0f;
+        Fov = faceCloseUp ? 26f : 30f;
+        ApplyDofSettings(false, true, Distance, 1.6f, 0.12f);
+
+        if (faceCloseUp)
+        {
+            Target = new Vector3(0f, _faceCenterY, 0f);
+            Distance = Mathf.Clamp(_characterHeight * 0.44f, 0.56f, 0.96f);
+            Yaw = yawRad;
+            Pitch = -0.01f;
+        }
+        else
+        {
+            Target = new Vector3(0f, _characterHeight * 0.50f, 0f);
+            Distance = _characterHeight * 1.92f;
+            Yaw = yawRad;
+            Pitch = -0.02f;
+        }
+        UpdateTransform();
+    }
+
+    public void SetImmediateYawAndCenter(float yawRad, bool centerFraming)
+    {
+        Yaw = yawRad;
+        if (centerFraming)
+        {
+            FramingBiasX = 0f;
+            _currentBiasX = 0f;
+        }
+        UpdateTransform();
+    }
+
     public void ResetCameraOptics()
     {
         Fov = 36f;

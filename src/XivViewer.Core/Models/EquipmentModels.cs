@@ -67,7 +67,8 @@ public sealed record EquipmentItem(
     byte DyeCount,
     byte EquipLevel,
     EquipRestrictionFlags AllowedTargets = EquipRestrictionFlags.Unrestricted,
-    string RestrictionLabel = "")
+    string RestrictionLabel = "",
+    string ClassJobLabel = "")
 {
     public bool IsRestricted => AllowedTargets != EquipRestrictionFlags.None && AllowedTargets != EquipRestrictionFlags.Unrestricted;
 
@@ -153,7 +154,8 @@ public sealed record AccessoryItem(
     byte DyeCount,
     byte EquipLevel,
     EquipRestrictionFlags AllowedTargets = EquipRestrictionFlags.Unrestricted,
-    string RestrictionLabel = "")
+    string RestrictionLabel = "",
+    string ClassJobLabel = "")
 {
     public bool CanBeEquippedBy(XivClan clan, XivGender gender) =>
         new EquipmentItem(ItemId, Name, IconId, EquipmentSlot.Head, ModelId, VariantId, DyeCount, EquipLevel, AllowedTargets, RestrictionLabel)
@@ -191,7 +193,8 @@ public sealed record WeaponItem(
     byte DyeCount,
     byte EquipLevel,
     EquipRestrictionFlags AllowedTargets = EquipRestrictionFlags.Unrestricted,
-    string RestrictionLabel = "")
+    string RestrictionLabel = "",
+    string ClassJobLabel = "")
 {
     public bool HasSubModel => SubWeaponId > 0 && SubBodyId > 0;
 

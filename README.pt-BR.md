@@ -96,6 +96,11 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
   - Grade de regra dos terços, arraste do quadro, clique fora para centralizar e 4 cantos redimensionáveis.
   - Prévia da resolução final em pixels em tempo real, com **Salvar Rápido** ou **Exportar PNG...**.
 
+### Aba Exportar — Exportação para Comunidade (`Tecla 6`)
+- **Card de Glamour (estilo *Eorzea Collection*):** gera cards em alta definição **Paisagem (`1920×1080`)** ou **Retrato (`1080×1350`)** em 3 temas (*Aether & Gold*, *Pergaminho Claro* e *Minimalista*) combinando foto 2× da personagem com **nível mínimo**, **classes compatíveis**, ícones oficiais do jogo, tag `/visor`, **Tinturas 1 e 2**, prévia interativa e botão **Copiar Lista (Discord / Markdown)**.
+- **Folha de Referência para Artistas (*Turnaround Sheet* — `2560×1440` PNG):** captura automaticamente 4 vistas na mesma escala (**Frente `0°`**, **Perfil `±90°`**, **Costas `180°`** e **Close do Rosto**) com linhas-guia sutis opcionais, fundo neutro ou transparente, opção de cores fiéis e **Paleta Oficial com códigos `#HEX`**.
+- **Turntable 360° & Clipe de Emote (GIF / PNG / WebM & MP4):** encoder **GIF89a + LZW + quantização Median-Cut (255 cores) em C# puro** (zero dependências externas) com loop infinito e **fundo transparente com auto-crop unificado**, **Sequência PNG** sem perdas e detecção automática de `ffmpeg` para **WebM (VP9 alpha) / MP4**.
+
 ---
 
 ## Soluções Open Source Utilizadas

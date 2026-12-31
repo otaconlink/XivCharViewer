@@ -152,6 +152,48 @@ public sealed partial class PoseController : Node
     public LookAtTarget LookAtTarget => _lookAtTarget;
     public bool LookAtFrozen => _lookAtFrozen;
 
+    private bool _externalTimeStepMode;
+
+    /// <summary>
+    /// Enables deterministic frame-by-frame stepping for offline Turntable / Emote GIF &amp; Video recording.
+    /// </summary>
+    public void SetExternalTimeStepMode(bool enabled) => _externalTimeStepMode = enabled;
+
+    public float GetRecordableClipDuration()
+    {
+        if (_activeAnim is { Duration: > 0.1f })
+            return Math.Clamp(_activeAnim.Duration / Math.Max(0.1f, PlaybackSpeed), 0.5f, 12.0f);
+
+        var idle = _playingDefaultIdleIntro ? _defaultIdleIntroAnim : _defaultIdleAnim;
+        if (idle is { Duration: > 0.1f })
+            return Math.Clamp(idle.Duration, 1.5f, 8.0f);
+
+        return 3.0f;
+    }
+
+    public void ResetClipToStartForRecording()
+    {
+        if (_activeAnim is not null)
+        {
+            CurrentTime = 0f;
+            _facialTime = 0f;
+            IsPlaying = true;
+            if (_activeSkillVfx is not null)
+                SkillVfxTriggered?.Invoke(_activeSkillVfx, _activeAnim.Duration);
+        }
+        else if (_defaultIdleAnim is not null)
+        {
+            _defaultIdleTime = 0f;
+        }
+        ApplyCurrentPose();
+        ApplyWeaponPoses();
+    }
+
+    public void StepDeterministic(float dtSeconds)
+    {
+        AdvanceFrame(dtSeconds);
+    }
+
     public void BindCamera(Camera3D? camera, Viewport? viewport = null, Control? screenControl = null)
     {
         _lookAtCamera = camera;
@@ -668,10 +710,16 @@ public sealed partial class PoseController : Node
 
     public override void _Process(double delta)
     {
+        if (_externalTimeStepMode)
+            return;
+        AdvanceFrame((float)delta);
+    }
+
+    private void AdvanceFrame(float dt)
+    {
         if (_skel3D is null)
             return;
 
-        float dt = (float)delta;
         bool needsApply = false;
 
         if (IsPlaying && _activeAnim is not null)

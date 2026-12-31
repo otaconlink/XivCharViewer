@@ -640,6 +640,7 @@ public sealed class EquipmentCatalog
                     continue;
 
                 var (allowedFlags, restrLabel) = ResolveRestriction(row.EquipRestriction.ValueNullable);
+                string classJob = row.ClassJobCategory.ValueNullable?.Name.ToString() ?? string.Empty;
 
                 var eqItem = new EquipmentItem(
                     row.RowId,
@@ -651,7 +652,8 @@ public sealed class EquipmentCatalog
                     row.DyeCount,
                     row.LevelEquip,
                     allowedFlags,
-                    restrLabel);
+                    restrLabel,
+                    classJob);
                 _itemsBySlot[slot.Value].Add(eqItem);
                 _itemsById[(slot.Value, row.RowId)] = eqItem;
                 continue;
@@ -664,13 +666,14 @@ public sealed class EquipmentCatalog
                 ushort varId = (ushort)((row.ModelMain >> 16) & 0xFFFF);
                 if (accId == 0) continue;
                 var (allowedFlags, restrLabel) = ResolveRestriction(row.EquipRestriction.ValueNullable);
+                string classJob = row.ClassJobCategory.ValueNullable?.Name.ToString() ?? string.Empty;
 
                 if (catId == 12)
                 {
                     _accessoriesBySlot[AccessorySlot.RingRight].Add(new AccessoryItem(
-                        row.RowId, name, row.Icon, AccessorySlot.RingRight, accId, varId, row.DyeCount, row.LevelEquip, allowedFlags, restrLabel));
+                        row.RowId, name, row.Icon, AccessorySlot.RingRight, accId, varId, row.DyeCount, row.LevelEquip, allowedFlags, restrLabel, classJob));
                     _accessoriesBySlot[AccessorySlot.RingLeft].Add(new AccessoryItem(
-                        row.RowId, name, row.Icon, AccessorySlot.RingLeft, accId, varId, row.DyeCount, row.LevelEquip, allowedFlags, restrLabel));
+                        row.RowId, name, row.Icon, AccessorySlot.RingLeft, accId, varId, row.DyeCount, row.LevelEquip, allowedFlags, restrLabel, classJob));
                 }
                 else
                 {
@@ -681,7 +684,7 @@ public sealed class EquipmentCatalog
                         _ => AccessorySlot.Wrists
                     };
                     _accessoriesBySlot[accSlot].Add(new AccessoryItem(
-                        row.RowId, name, row.Icon, accSlot, accId, varId, row.DyeCount, row.LevelEquip, allowedFlags, restrLabel));
+                        row.RowId, name, row.Icon, accSlot, accId, varId, row.DyeCount, row.LevelEquip, allowedFlags, restrLabel, classJob));
                 }
                 continue;
             }
@@ -703,12 +706,13 @@ public sealed class EquipmentCatalog
                 bool isOffOnly = catId == 2;
                 bool isTwoHanded = catId == 13;
                 var (allowedFlags, restrLabel) = ResolveRestriction(row.EquipRestriction.ValueNullable);
+                string classJob = row.ClassJobCategory.ValueNullable?.Name.ToString() ?? string.Empty;
 
                 var weapon = new WeaponItem(
                     row.RowId, name, row.Icon, catName, isOffOnly, isTwoHanded, isShield,
                     wid, bid, vid == 0 ? (ushort)1 : vid,
                     swid, sbid, svid == 0 ? (ushort)1 : svid,
-                    row.DyeCount, row.LevelEquip, allowedFlags, restrLabel);
+                    row.DyeCount, row.LevelEquip, allowedFlags, restrLabel, classJob);
 
                 if (catId is 1 or 13 or 14)
                 {

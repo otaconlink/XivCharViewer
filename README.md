@@ -96,6 +96,11 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
   - Rule-of-thirds overlay, drag-to-reposition, click-outside-to-recenter, and 4 draggable corner handles.
   - Live final pixel resolution readout with **Quick Save** or **Export PNG...**.
 
+### Community Export Tab (`Export` — Key `6`)
+- **Exportable Glamour Card (*Eorzea Collection* style):** generates crisp **Landscape (`1920×1080`)** or **Portrait (`1080×1350`)** PNG cards in 3 themes (*Aether & Gold Dark*, *Parchment Light*, *Midnight Minimal*) combining a 2× character shot with automatic **minimum equip level**, **compatible Jobs**, official 2D game icons, `/visor` tags, **2-channel Dyes**, live preview, and 1-click **Copy List (Discord / Markdown)**.
+- **Artist Turnaround Sheet (`2560×1440` PNG):** automatically captures 4 unified-scale views (**Front `0°`**, **Side Profile `±90°`**, **Back `180°`**, and **Face Close-Up**) with optional proportion guide lines, neutral *color-picking* or transparent backgrounds, true-color toggle, and an **Official Character Color Palette strip (`#HEX`)** for commission artists.
+- **360° Turntable & Emote Clip Recorder (GIF / PNG / WebM & MP4):** built-in **pure-C# GIF89a + LZW + 255-color Median-Cut encoder** (zero external dependencies) with infinite looping and **transparent background + unified auto-crop**, lossless **PNG Sequences**, and automatic `ffmpeg` **WebM (VP9 alpha) / MP4** export.
+
 ---
 
 ## Open-Source Libraries & Community Acknowledgments

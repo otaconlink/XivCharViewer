@@ -1200,4 +1200,72 @@ bool jaLights = L.T("studio.sec.lights") == "GPose ライティング（3灯）"
 L.SetLanguage("pt-BR");
 Assert(enLights && jaLights, "Studio GPose Pro Delivery 2 lighting & filter keys localized cleanly across pt-BR, en, and ja");
 
+// 28. Community Export Suite: Glamour Card metadata, Discord Markdown, Artist #HEX Palette & Pure-C# GIF89a Encoder
+var cardState = new CharacterState
+{
+    Clan = XivClan.SeekerOfTheSun,
+    Gender = XivGender.Female,
+    EnableHairHighlights = true,
+    EnableOddEyes = true,
+    LipMode = 1,
+    VisorOpen = true
+};
+if (fendingSet is not null)
+{
+    foreach (var (slot, item) in fendingSet.Pieces)
+    {
+        cardState.Equipment[slot].Item = item;
+        cardState.Equipment[slot].Dye1Id = 1; // Snow White
+        cardState.Equipment[slot].Dye2Id = 2; // Ash Grey
+    }
+}
+cardState.Facewear = equipment.SearchFacewear("", 1).FirstOrDefault();
+var cardSummary = CommunityExportBuilder.BuildGlamourSummary(
+    cardState, equipment, "Abyssos Knight", "Y'shtola", "Behemoth", includeEmptyMainSlots: false);
+string discordMd = CommunityExportBuilder.BuildDiscordMarkdown(cardSummary);
+Assert(cardSummary.MinLevel >= 90 &&
+       cardSummary.CompatibleJobsLabel.Contains("PLD", StringComparison.OrdinalIgnoreCase) &&
+       cardSummary.Items.Any(i => i.ExtraTag == "/visor") &&
+       cardSummary.Items.Any(i => i.Dye1 is not null && i.Dye2 is not null) &&
+       cardSummary.ColorSwatches.Count >= 6 &&
+       cardSummary.ColorSwatches.All(s => s.HexCode.StartsWith('#') && s.HexCode.Length == 7) &&
+       discordMd.Contains("Abyssos Knight") && discordMd.Contains("[/visor]"),
+    $"CommunityExportBuilder produces Glamour Card summary (Lv.{cardSummary.MinLevel} {cardSummary.CompatibleJobsLabel}, {cardSummary.Items.Count} items, {cardSummary.ColorSwatches.Count} #HEX swatches) & Discord Markdown");
+
+// Pure-C# GIF89a encoder (opaque + transparent multi-frame verification)
+var gifFrames = new List<GifFrameRgba>();
+for (int f = 0; f < 4; f++)
+{
+    byte[] px = new byte[32 * 24 * 4];
+    for (int y = 0; y < 24; y++)
+    {
+        for (int x = 0; x < 32; x++)
+        {
+            int o = (y * 32 + x) * 4;
+            bool inside = x >= 4 + f * 3 && x < 18 + f * 3 && y >= 4 && y < 20;
+            px[o + 0] = inside ? (byte)(80 + x * 5) : (byte)0;
+            px[o + 1] = inside ? (byte)(120 + y * 5) : (byte)0;
+            px[o + 2] = inside ? (byte)210 : (byte)0;
+            px[o + 3] = inside ? (byte)255 : (byte)0;
+        }
+    }
+    gifFrames.Add(new GifFrameRgba(32, 24, px));
+}
+byte[] gifOpaque = GifEncoder.EncodeToBytes(gifFrames, fps: 20, transparent: false);
+byte[] gifTransp = GifEncoder.EncodeToBytes(gifFrames, fps: 20, transparent: true);
+string gifHdr = System.Text.Encoding.ASCII.GetString(gifTransp, 0, 6);
+bool hasNetscape = System.Text.Encoding.ASCII.GetString(gifTransp).Contains("NETSCAPE2.0");
+Assert(gifHdr == "GIF89a" && hasNetscape && gifOpaque[^1] == 0x3B && gifTransp[^1] == 0x3B &&
+       gifOpaque.Length > 900 && gifTransp.Length > 900,
+    $"Pure-C# GifEncoder outputs valid animated GIF89a with NETSCAPE2.0 loop (opaque={gifOpaque.Length}B, transparent={gifTransp.Length}B)");
+
+L.SetLanguage("pt-BR");
+bool ptExp = L.T("tab.export.title") == "EXPORTAÇÃO PARA COMUNIDADE";
+L.SetLanguage("en");
+bool enExp = L.T("tab.export.title") == "COMMUNITY EXPORT";
+L.SetLanguage("ja");
+bool jaExp = L.T("tab.export.title") == "コミュニティ書き出し";
+L.SetLanguage("pt-BR");
+Assert(ptExp && enExp && jaExp, "Community Export tab (Tab 6) localized cleanly across pt-BR, en, and ja");
+
 Console.WriteLine($"\nALL {passed} CHECKS PASSED!");

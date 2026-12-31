@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading 'v' (e.g. 0.10.0)"
+        description: "Release version without leading 'v' (e.g. 0.11.0)"
         required: true
-        default: "0.10.0"
+        default: "0.11.0"
 
 permissions:
   contents: write
@@ -122,13 +122,12 @@ jobs:
             *(Versão pronta para executar — não precisa instalar Godot nem .NET SDK.)*
 
             ### What's Changed / Novidades nesta versão
-            - **GPose Pro Studio Tab (`Estúdio` — Tab 5 / Key `5`):**
-              - **GPose Look-At (Camera & Mouse Tracking):** Smoothly track either the rendered **Camera Lens (Screen Center)** or live **Mouse Cursor** with **Eyes Only** or **Eyes + Head** (anatomical neck/head/eye weight split and rear-camera attenuation), plus a quick **`Look-At`** toolbar pill and **`F` keyboard shortcut** to freeze/unfreeze the current gaze direction.
-              - **Cinematic Camera & Depth of Field (DoF / Bokeh):** Adjustable **Lens FOV** (`15°–70°`) with 1-click *Portrait (24°)*, *Standard (36°)*, and *Wide (55°)* presets, **Camera Roll / Dutch Angle** (`-45°..+45°`), and **Depth of Field** with automatic distance-tracking **Auto-Focus** or manual focal distance, transition, and bokeh strength.
-              - **3 Positionable GPose Lights:** Switch between Automatic Skybox lighting and **3 independent custom GPose lights** (*Point / Omni* or *Directional*) with individual toggle, shadows, RGB color picker + 5 temperature swatches (*Neutral, Warm, Cool, Neon Pink, Cyan*), **Place at Camera** (just like in-game `/gpose`), intensity/range/angle/height/distance sliders, ambient light multiplier, optional **3D light markers** (auto-hidden on photo capture), and **6 one-click lighting moods** (*Automatic, Soft Portrait, Dramatic / Chiaroscuro, Neon Rim, Golden Sunset, Cool Moonlight*).
-              - **Color Filters, Bloom & Vignette:** **8 one-click color grading filters** (*Natural, Cinematic, Warm / Golden, Cool / Ishgard, Pastel / Elpis, Vivid, Noir B&W, Sepia*) powered by native 1D tonemapper LUTs (preserved even in transparent cutouts), manual **Exposure** (synced with top bar), **Brightness, Contrast, Saturation**, **Bloom / Glow** (intensity & threshold enhancing relic weapons and VFX), and smooth **Vignette** (auto-hidden on transparent PNGs).
-              - **Custom Backdrop Image:** Load any local **PNG / JPG / WebP** screenshot behind the character with **Cover / Contain** fit, **Gaussian Blur**, **Brightness**, optional studio floor toggle, and seamless **1× / 2×** and transparent photo capture integration.
-              - **Studio Presets (`.json`):** Save, load, and delete complete GPose Studio setups in `%AppData%\XivCharViewer\StudioPresets`.
+            - **Dedicated `Export` Tab (`Exportar` — Tab 6 / Key `6`):**
+              - **Exportable Glamour Card (*Eorzea Collection* style):** Renders crisp **Landscape (`1920×1080`)** and **Portrait (`1080×1350`)** PNG cards in 3 themes (*Aether & Gold Dark*, *Parchment Light*, *Midnight Minimal*) combining a 2× supersampled character portrait (clean cutout or active studio backdrop) with automatic **minimum equip level**, **compatible Jobs** (read directly from Lumina `ClassJobCategory`), official 2D game icons, `/visor` badges, **2-channel Dyes** (color swatch + name), interactive preview modal, and 1-click **Copy List (Discord / Markdown)**.
+              - **Artist Turnaround Reference Sheet (`2560×1440` QHD PNG):** Automatically captures 4 aligned views (**Front `0°`**, **Side Profile `±90°`**, **Back `180°`**, and **Face Close-Up**) on a unified scale, restores your original camera/Look-At/filters cleanly, supports neutral *color-picking* backgrounds (*Neutral Grey, Clean Light, Clean Dark, Transparent*), optional subtle proportion guide lines, true-color toggle, and an **Official Character Color Palette strip with `#HEX` codes** (Skin, Hair, Highlights, Eyes / Odd Eyes, Lips, Facial Features, Face Paint, and active Dyes).
+              - **360° Turntable & Emote Clip Recorder (GIF89a / PNG Sequence / optional WebM & MP4):** Built-in **pure-C# GIF89a + LZW + 255-color Median-Cut encoder** (zero external dependencies!) with infinite looping and **transparent background + unified auto-crop** (zero frame-to-frame jitter). Records smooth **360° Turntables** (CW/CCW, `2s–8s`, optional animation freeze) or deterministic frame-exact **Emote / Skill clips** at `480p / 720p / 1080p / Square 720×720` (`15–30 fps`), plus lossless **PNG Sequences** and auto-detected `ffmpeg` **WebM (VP9 alpha) / MP4** export.
+            - **GPose Pro Studio Improvements:**
+              - Quick shortcut from the top-bar **Photo** menu straight to the Export tab, and `161/161` Core validation checks passing.
 
             ### Quick Start / Como usar
             1. Download `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` and extract it to any folder.

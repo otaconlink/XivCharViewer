@@ -57,6 +57,7 @@ public partial class MainController : Control
 	private Button _railAnimBtn = null!;
 	private Button _railPluginsBtn = null!;
 	private Button _railStudioBtn = null!;
+	private Button _railExportBtn = null!;
 	private Button _railToggleBtn = null!;
 	private Button _lookAtQuickBtn = null!;
 	private HSlider? _topLightSlider;
@@ -71,6 +72,7 @@ public partial class MainController : Control
 	private Button _capturePrimaryBtn = null!;
 	private Button _captureQuickBtn = null!;
 	private PhotoCropDialog _photoCropDialog = null!;
+	private CommunityPreviewDialog _communityPreviewDialog = null!;
 	private FileDialog _savePhotoDialog = null!;
 	private Image? _pendingSaveImage;
 	private bool _pendingSaveTransparent;
@@ -129,6 +131,7 @@ public partial class MainController : Control
 	private PoseEmotePanel _poseEmotePanel = null!;
 	private PluginsPanel _pluginsPanel = null!;
 	private StudioGposePanel _studioPanel = null!;
+	private CommunityExportPanel _exportPanel = null!;
 	private FileDialog _folderDialog = null!;
 	private FileDialog _savePresetFileDialog = null!;
 
@@ -217,7 +220,7 @@ public partial class MainController : Control
 	{
 		if (_camera is not null)
 		{
-			bool modalOpen = _photoCropDialog is { Visible: true };
+			bool modalOpen = _photoCropDialog is { Visible: true } || _communityPreviewDialog is { Visible: true };
 			_camera.EnableGamepadCamera = !modalOpen;
 			// Dedicated analog sticks: Left Stick pans/moves framing even while Inspector is open!
 			_camera.AllowLeftStickPan = !modalOpen;
@@ -561,6 +564,11 @@ public partial class MainController : Control
 			SelectTab(4);
 			GetViewport().SetInputAsHandled();
 		}
+		else if (!typing && key.Keycode == Key.Key6)
+		{
+			SelectTab(5);
+			GetViewport().SetInputAsHandled();
+		}
 		else if (!typing && key.Keycode == Key.F)
 		{
 			ToggleLookAtFreezeShortcut();
@@ -573,7 +581,12 @@ public partial class MainController : Control
 		}
 		else if (key.Keycode == Key.Escape)
 		{
-			if (_photoCropDialog is { Visible: true })
+			if (_communityPreviewDialog is { Visible: true })
+			{
+				_communityPreviewDialog.Visible = false;
+				GetViewport().SetInputAsHandled();
+			}
+			else if (_photoCropDialog is { Visible: true })
 			{
 				_photoCropDialog.Visible = false;
 				GetViewport().SetInputAsHandled();
@@ -826,10 +839,10 @@ public partial class MainController : Control
 			AnchorBottom = 0.5f,
 			OffsetLeft = -88,
 			OffsetRight = 0,
-			OffsetTop = -258,
-			OffsetBottom = 258
+			OffsetTop = -270,
+			OffsetBottom = 270
 		};
-		railVBox.AddThemeConstantOverride("separation", 5);
+		railVBox.AddThemeConstantOverride("separation", 4);
 		_hudRoot.AddChild(railVBox);
 
 		var lbWrap = new CenterContainer();
@@ -841,11 +854,12 @@ public partial class MainController : Control
 		_railAnimBtn = CreateRailButton(L.T("tab.anim.rail"), L.T("tab.anim.tip"), 2);
 		_railPluginsBtn = CreateRailButton(L.T("tab.plugins.rail"), L.T("tab.plugins.tip"), 3);
 		_railStudioBtn = CreateRailButton(L.T("tab.studio.rail"), L.T("tab.studio.tip"), 4);
+		_railExportBtn = CreateRailButton(L.T("tab.export.rail"), L.T("tab.export.tip"), 5);
 
 		_railToggleBtn = new Button
 		{
 			Text = _inspectorVisible ? L.T("rail.hide") : L.T("rail.show"),
-			CustomMinimumSize = new Vector2(88, 44),
+			CustomMinimumSize = new Vector2(88, 42),
 			TooltipText = L.T("rail.toggle.tip"),
 			FocusMode = FocusModeEnum.Click
 		};
@@ -858,6 +872,7 @@ public partial class MainController : Control
 		railVBox.AddChild(_railAnimBtn);
 		railVBox.AddChild(_railPluginsBtn);
 		railVBox.AddChild(_railStudioBtn);
+		railVBox.AddChild(_railExportBtn);
 
 		var rbWrap = new CenterContainer();
 		rbWrap.AddChild(XboxGlyph.CreateAutoVisible(XboxButtonGlyph.RB, 19f));
@@ -924,8 +939,9 @@ public partial class MainController : Control
 		var animPage = BuildAnimationTabPage();
 		var pluginsPage = BuildPluginsTabPage();
 		var studioPage = BuildStudioTabPage();
+		var exportPage = BuildExportTabPage();
 
-		_tabPages = [charPage, gearPage, animPage, pluginsPage, studioPage];
+		_tabPages = [charPage, gearPage, animPage, pluginsPage, studioPage, exportPage];
 		foreach (var page in _tabPages)
 		{
 			page.SetAnchorsPreset(LayoutPreset.FullRect);
@@ -1099,6 +1115,21 @@ public partial class MainController : Control
 		};
 		capVbox.AddChild(openPhotosDirBtn);
 
+		var openExportTabBtn = new Button
+		{
+			Text = L.T("exp.quick.open_tab"),
+			SizeFlagsHorizontal = SizeFlags.ExpandFill
+		};
+		openExportTabBtn.AddThemeFontSizeOverride("font_size", 11);
+		XivTheme.StylePillActionButton(openExportTabBtn);
+		openExportTabBtn.Pressed += () =>
+		{
+			_capturePopover.Visible = false;
+			if (!_inspectorVisible) SetInspectorVisible(true);
+			SelectTab(5);
+		};
+		capVbox.AddChild(openExportTabBtn);
+
 		// Interactive Photo Preview & Canvas Crop Modal (for captures with skybox/background)
 		_photoCropDialog = new PhotoCropDialog();
 		_photoCropDialog.SaveAsRequested += croppedImg => PromptSaveCapturedImage(croppedImg, transparentBg: false);
@@ -1110,6 +1141,13 @@ public partial class MainController : Control
 			SaveImageToPath(croppedImg, path, transparentBg: false);
 		};
 		_hudRoot.AddChild(_photoCropDialog);
+
+		// Community Export Preview Modal (Glamour Card & Artist Turnaround Sheet)
+		_communityPreviewDialog = new CommunityPreviewDialog();
+		_communityPreviewDialog.SaveAsRequested += (img, prefix) => PromptSaveCommunityExportImage(img, prefix);
+		_communityPreviewDialog.QuickSaveRequested += (img, prefix) => QuickSaveCommunityExportImage(img, prefix);
+		_communityPreviewDialog.StatusMessage += msg => _statusLabel.Text = msg;
+		_hudRoot.AddChild(_communityPreviewDialog);
 
 		// Save Photo PNG file dialog
 		_savePhotoDialog = new FileDialog
@@ -1173,7 +1211,7 @@ public partial class MainController : Control
 		var btn = new Button
 		{
 			Text = text,
-			CustomMinimumSize = new Vector2(88, 62),
+			CustomMinimumSize = new Vector2(88, 54),
 			TooltipText = tooltip,
 			FocusMode = FocusModeEnum.Click
 		};
@@ -1198,6 +1236,7 @@ public partial class MainController : Control
 		XivTheme.StyleRailButton(_railAnimBtn, _activeTabIndex == 2 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railPluginsBtn, _activeTabIndex == 3 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railStudioBtn, _activeTabIndex == 4 && _inspectorVisible);
+		XivTheme.StyleRailButton(_railExportBtn, _activeTabIndex == 5 && _inspectorVisible);
 
 		string tabTitle = _activeTabIndex switch
 		{
@@ -1205,7 +1244,8 @@ public partial class MainController : Control
 			1 => L.T("tab.glamour.title"),
 			2 => L.T("tab.anim.title"),
 			3 => L.T("tab.plugins.title"),
-			_ => L.T("tab.studio.title")
+			4 => L.T("tab.studio.title"),
+			_ => L.T("tab.export.title")
 		};
 		_drawerTitleLabel.Text = tabTitle;
 		_breadcrumbLabel.Text = $"XIV CHAR VIEWER  /  {tabTitle}";
@@ -1222,6 +1262,7 @@ public partial class MainController : Control
 		XivTheme.StyleRailButton(_railAnimBtn, _activeTabIndex == 2 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railPluginsBtn, _activeTabIndex == 3 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railStudioBtn, _activeTabIndex == 4 && _inspectorVisible);
+		XivTheme.StyleRailButton(_railExportBtn, _activeTabIndex == 5 && _inspectorVisible);
 
 		// Center the character cleanly when the panel is hidden, or shift gently left when panel is open
 		if (_camera is not null)
