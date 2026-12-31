@@ -81,9 +81,29 @@ public sealed partial class PoseController : Node
     private Vector3 _bustScale = Vector3.One;
     private float _tailOrEarScale = 1.0f;
 
-    // Topological bone order (parents before children) & transitive descendant lists for Model-Space posing
+    // Topological bone order (parents before children), transitive descendants & global rest rotations
     private int[] _topoOrder = Array.Empty<int>();
     private int[][] _descendants = Array.Empty<int[]>();
+    private Quaternion[] _restGlobalRot = Array.Empty<Quaternion>();
+
+    // GPose-style Camera / Mouse Look-At state (smoothly tracks rendered camera lens or mouse cursor with eyes + head/neck!)
+    private Camera3D? _lookAtCamera;
+    private Viewport? _lookAtViewport;
+    private Control? _lookAtScreenControl;
+    private LookAtMode _lookAtMode = LookAtMode.Off;
+    private LookAtTarget _lookAtTarget = LookAtTarget.Camera;
+    private bool _lookAtFrozen;
+    private Vector3 _frozenLookAtWorldPos;
+    private Quaternion _preLookAtHeadDelta = Quaternion.Identity;
+    private Vector3 _preLookAtEyeOriginLocal = new(0f, 1.48f, 0.05f);
+    private bool _hasPreLookAtFrame;
+    private float _curNeckYaw;
+    private float _curNeckPitch;
+    private float _curHeadYaw;
+    private float _curHeadPitch;
+    private float _curEyeYaw;
+    private float _curEyePitch;
+    private bool _hasActiveLookAt;
 
     // Brio (.pose / .cmp) Model-Space pose layer
     private BrioPoseData? _activeBrioPose;
@@ -128,6 +148,43 @@ public sealed partial class PoseController : Node
     public string? ActiveBrioPoseName => _activeBrioPose?.Name;
     public bool CustomizePlusEnabled => _customizePlusEnabled;
     public int CustomizePlusEditedCount => _customizeBones.Values.Count(b => b.IsEdited());
+    public LookAtMode LookAtMode => _lookAtMode;
+    public LookAtTarget LookAtTarget => _lookAtTarget;
+    public bool LookAtFrozen => _lookAtFrozen;
+
+    public void BindCamera(Camera3D? camera, Viewport? viewport = null, Control? screenControl = null)
+    {
+        _lookAtCamera = camera;
+        _lookAtViewport = viewport ?? camera?.GetViewport();
+        _lookAtScreenControl = screenControl;
+    }
+
+    public void SetLookAtMode(LookAtMode mode)
+    {
+        if (_lookAtMode == mode)
+            return;
+        _lookAtMode = mode;
+        if (mode == LookAtMode.Off)
+            _lookAtFrozen = false;
+        else if (_lookAtFrozen && TryResolveLiveLookAtWorldTarget(out var liveTarget))
+            _frozenLookAtWorldPos = liveTarget;
+    }
+
+    public void SetLookAtTarget(LookAtTarget target)
+    {
+        if (_lookAtTarget == target)
+            return;
+        _lookAtTarget = target;
+        if (_lookAtFrozen && TryResolveLiveLookAtWorldTarget(out var liveTarget))
+            _frozenLookAtWorldPos = liveTarget;
+    }
+
+    public void SetLookAtFrozen(bool frozen)
+    {
+        _lookAtFrozen = frozen && _lookAtMode != LookAtMode.Off;
+        if (_lookAtFrozen && TryResolveLiveLookAtWorldTarget(out var liveTarget))
+            _frozenLookAtWorldPos = liveTarget;
+    }
 
     public void SetBodyProportions(Vector3 bustScale, float tailOrEarScale)
     {
@@ -770,6 +827,13 @@ public sealed partial class PoseController : Node
             needsApply = true;
         }
 
+        // Smooth GPose Camera Look-At damping (runs continuously while Look-At is active or relaxing back to 0)
+        if (_lookAtMode != LookAtMode.Off || _hasActiveLookAt)
+        {
+            if (UpdateLookAtSmoothing(dt))
+                needsApply = true;
+        }
+
         if (needsApply)
             ApplyCurrentPose();
 
@@ -1059,6 +1123,13 @@ public sealed partial class PoseController : Node
         if (_activeBrioPose is not null && _activeBrioPose.Bones.Count > 0)
             ApplyBrioPoseLayer(_activeBrioPose, _brioOptions);
 
+        // Snapshot exact pre-Look-At head reference frame & real eye midpoint so Look-At never suffers feedback drift!
+        CapturePreLookAtFrame();
+
+        // 2d. Apply GPose Camera / Mouse Look-At (smooth eyes + optional head/neck tracking in Model Space!)
+        if (_hasActiveLookAt)
+            ApplyLookAtLayer();
+
         // 3. Overlay Manual Bone Euler Offsets (works on top of Rest Pose, Emotes, Brio Poses, AND Facial Expressions!)
         foreach (var (boneName, eulerDeg) in _manualEulerDeg)
         {
@@ -1108,6 +1179,7 @@ public sealed partial class PoseController : Node
         {
             _topoOrder = Array.Empty<int>();
             _descendants = Array.Empty<int[]>();
+            _restGlobalRot = Array.Empty<Quaternion>();
             return;
         }
 
@@ -1173,6 +1245,249 @@ public sealed partial class PoseController : Node
                     dq.Enqueue(gc);
             }
             _descendants[i] = desc.ToArray();
+        }
+
+        // Precompute rest global rotations for every bone (used to derive exact animated head facing frame for Look-At)
+        _restGlobalRot = new Quaternion[n];
+        for (int k = 0; k < _topoOrder.Length; k++)
+        {
+            int i = _topoOrder[k];
+            var lRot = ToGodotQuat(_targetSkel.Bones[i].LocalRot).Normalized();
+            int p = _targetSkel.Bones[i].ParentIndex;
+            _restGlobalRot[i] = (p >= 0 && p < n && p != i)
+                ? (_restGlobalRot[p] * lRot).Normalized()
+                : lRot;
+        }
+    }
+
+    private void CapturePreLookAtFrame()
+    {
+        _hasPreLookAtFrame = false;
+        if (_skel3D is null || _targetSkel is null || _topoOrder.Length == 0 ||
+            _restGlobalRot.Length != _targetSkel.Bones.Count)
+            return;
+
+        int headIdx = _targetSkel.FindBone("j_kao");
+        if (headIdx < 0)
+            return;
+
+        ComputeModelSpaceFromLocal(out var mPos, out var mRot, out _);
+        _preLookAtHeadDelta = (mRot[headIdx] * _restGlobalRot[headIdx].Inverse()).Normalized();
+
+        int eyeL = _targetSkel.FindBone("j_f_eye_l");
+        int eyeR = _targetSkel.FindBone("j_f_eye_r");
+        if (eyeL >= 0 && eyeR >= 0)
+        {
+            _preLookAtEyeOriginLocal = (mPos[eyeL] + mPos[eyeR]) * 0.5f;
+        }
+        else
+        {
+            Vector3 headUp = (_preLookAtHeadDelta * Vector3.Up).Normalized();
+            Vector3 headFwd = (_preLookAtHeadDelta * Vector3.Back).Normalized();
+            _preLookAtEyeOriginLocal = mPos[headIdx] + headUp * 0.06f + headFwd * 0.05f;
+        }
+        _hasPreLookAtFrame = true;
+    }
+
+    private bool TryResolveLiveLookAtWorldTarget(out Vector3 worldTarget)
+    {
+        worldTarget = Vector3.Zero;
+        if (_lookAtCamera is null || !GodotObject.IsInstanceValid(_lookAtCamera) || _skel3D is null)
+            return false;
+
+        // Godot 4 Camera3D.GetCameraTransform() includes HOffset / VOffset (unlike GlobalPosition!),
+        // so camOrigin is the EXACT rendered 3D lens position matching the center of the screen.
+        var camTf = _lookAtCamera.GetCameraTransform();
+        Vector3 camOrigin = camTf.Origin;
+
+        if (_lookAtTarget == LookAtTarget.Camera || _lookAtViewport is null || !GodotObject.IsInstanceValid(_lookAtViewport))
+        {
+            worldTarget = camOrigin;
+            return true;
+        }
+
+        // Mouse Cursor tracking: cast the camera ray through the live pointer position and place the
+        // 3D gaze target on a virtual screen plane comfortably in front of the character's eyes.
+        var vpRect = _lookAtViewport.GetVisibleRect();
+        if (vpRect.Size.X < 4f || vpRect.Size.Y < 4f)
+        {
+            worldTarget = camOrigin;
+            return true;
+        }
+
+        Vector2 mousePos;
+        if (_lookAtScreenControl is not null && GodotObject.IsInstanceValid(_lookAtScreenControl))
+        {
+            Vector2 ctrlSize = _lookAtScreenControl.Size;
+            Vector2 localMouse = _lookAtScreenControl.GetLocalMousePosition();
+            mousePos = (ctrlSize.X > 1f && ctrlSize.Y > 1f)
+                ? new Vector2(localMouse.X * (vpRect.Size.X / ctrlSize.X), localMouse.Y * (vpRect.Size.Y / ctrlSize.Y))
+                : localMouse;
+        }
+        else
+        {
+            mousePos = _lookAtViewport.GetMousePosition();
+        }
+        float padX = vpRect.Size.X * 0.15f;
+        float padY = vpRect.Size.Y * 0.15f;
+        mousePos.X = Mathf.Clamp(mousePos.X, -padX, vpRect.Size.X + padX);
+        mousePos.Y = Mathf.Clamp(mousePos.Y, -padY, vpRect.Size.Y + padY);
+
+        Vector3 eyeWorld = _skel3D.ToGlobal(_preLookAtEyeOriginLocal);
+        Vector3 camForward = -camTf.Basis.Z;
+        float eyeDepth = Mathf.Max(0.45f, (eyeWorld - camOrigin).Dot(camForward));
+
+        Vector3 rayOrigin = _lookAtCamera.ProjectRayOrigin(mousePos);
+        Vector3 rayDir = _lookAtCamera.ProjectRayNormal(mousePos);
+        // Place target at 62% of camera-to-eye depth so hovering over the face makes direct eye contact
+        // while moving toward viewport edges produces responsive, natural eye + head tracking at any zoom.
+        float planeDist = eyeDepth * 0.62f;
+        worldTarget = rayOrigin + rayDir * planeDist;
+        return true;
+    }
+
+    private bool UpdateLookAtSmoothing(float dt)
+    {
+        LookAtAngles target = default;
+
+        if (_lookAtMode != LookAtMode.Off && _skel3D is not null && _targetSkel is not null &&
+            _lookAtCamera is not null && GodotObject.IsInstanceValid(_lookAtCamera) &&
+            _restGlobalRot.Length == _targetSkel.Bones.Count)
+        {
+            if (!_hasPreLookAtFrame)
+                CapturePreLookAtFrame();
+
+            if (_hasPreLookAtFrame)
+            {
+                Vector3 targetWorld;
+                if (_lookAtFrozen)
+                {
+                    targetWorld = _frozenLookAtWorldPos;
+                }
+                else if (!TryResolveLiveLookAtWorldTarget(out targetWorld))
+                {
+                    targetWorld = _lookAtCamera.GetCameraTransform().Origin;
+                }
+
+                Vector3 targetLocal = _skel3D.ToLocal(targetWorld);
+                Vector3 headFwd = (_preLookAtHeadDelta * Vector3.Back).Normalized();  // FFXIV character faces +Z
+                Vector3 headUp = (_preLookAtHeadDelta * Vector3.Up).Normalized();
+                Vector3 headLeft = (_preLookAtHeadDelta * Vector3.Right).Normalized(); // +X is anatomical left
+
+                Vector3 toTarget = targetLocal - _preLookAtEyeOriginLocal;
+
+                target = StudioLookAtMath.Compute(
+                    toTarget.Dot(headLeft),
+                    toTarget.Dot(headUp),
+                    toTarget.Dot(headFwd),
+                    _lookAtMode);
+            }
+        }
+
+        float kHead = 1f - MathF.Exp(-dt * 10f);
+        float kEye = 1f - MathF.Exp(-dt * 18f);
+
+        _curNeckYaw = Mathf.Lerp(_curNeckYaw, target.NeckYawRad, kHead);
+        _curNeckPitch = Mathf.Lerp(_curNeckPitch, target.NeckPitchRad, kHead);
+        _curHeadYaw = Mathf.Lerp(_curHeadYaw, target.HeadYawRad, kHead);
+        _curHeadPitch = Mathf.Lerp(_curHeadPitch, target.HeadPitchRad, kHead);
+        _curEyeYaw = Mathf.Lerp(_curEyeYaw, target.EyeYawRad, kEye);
+        _curEyePitch = Mathf.Lerp(_curEyePitch, target.EyePitchRad, kEye);
+
+        float mag = MathF.Abs(_curNeckYaw) + MathF.Abs(_curNeckPitch)
+                  + MathF.Abs(_curHeadYaw) + MathF.Abs(_curHeadPitch)
+                  + MathF.Abs(_curEyeYaw) + MathF.Abs(_curEyePitch);
+
+        bool wasActive = _hasActiveLookAt;
+        _hasActiveLookAt = mag > 0.0004f;
+        if (!_hasActiveLookAt)
+        {
+            _curNeckYaw = _curNeckPitch = _curHeadYaw = _curHeadPitch = _curEyeYaw = _curEyePitch = 0f;
+            return wasActive;
+        }
+        return true;
+    }
+
+    private void ApplyLookAtLayer()
+    {
+        if (_skel3D is null || _targetSkel is null || _topoOrder.Length == 0 ||
+            _restGlobalRot.Length != _targetSkel.Bones.Count)
+            return;
+
+        int headIdx = _targetSkel.FindBone("j_kao");
+        if (headIdx < 0)
+            return;
+
+        ComputeModelSpaceFromLocal(out var mPos, out var mRot, out var mScale);
+        int n = _targetSkel.Bones.Count;
+
+        // Establish clean orthonormal head axes in Model Space from the pose BEFORE applying Look-At
+        var baseDelta = (mRot[headIdx] * _restGlobalRot[headIdx].Inverse()).Normalized();
+        Vector3 headUp = (baseDelta * Vector3.Up).Normalized();
+        Vector3 headLeft = (baseDelta * Vector3.Right).Normalized();
+
+        void RotateSubtree(int boneIdx, float yawRad, float pitchRad)
+        {
+            if (boneIdx < 0 || boneIdx >= n) return;
+            if (MathF.Abs(yawRad) < 1e-4f && MathF.Abs(pitchRad) < 1e-4f) return;
+
+            var deltaRot = (new Quaternion(headUp, yawRad) * new Quaternion(-headLeft, pitchRad)).Normalized();
+            Vector3 pivot = mPos[boneIdx];
+            mRot[boneIdx] = (deltaRot * mRot[boneIdx]).Normalized();
+
+            foreach (int d in _descendants[boneIdx])
+            {
+                mPos[d] = pivot + deltaRot * (mPos[d] - pivot);
+                mRot[d] = (deltaRot * mRot[d]).Normalized();
+            }
+        }
+
+        int neckIdx = _targetSkel.FindBone("j_kubi");
+        RotateSubtree(neckIdx, _curNeckYaw, _curNeckPitch);
+        RotateSubtree(headIdx, _curHeadYaw, _curHeadPitch);
+
+        // Rotate eyes in the post-head frame so eye gaze locks accurately onto the camera lens
+        var postHeadDelta = (mRot[headIdx] * _restGlobalRot[headIdx].Inverse()).Normalized();
+        Vector3 eyeUp = (postHeadDelta * Vector3.Up).Normalized();
+        Vector3 eyeLeft = (postHeadDelta * Vector3.Right).Normalized();
+        if (MathF.Abs(_curEyeYaw) > 1e-4f || MathF.Abs(_curEyePitch) > 1e-4f)
+        {
+            var eyeRot = (new Quaternion(eyeUp, _curEyeYaw) * new Quaternion(-eyeLeft, _curEyePitch)).Normalized();
+            foreach (var eyeName in new[] { "j_f_eye_l", "j_f_eye_r" })
+            {
+                int eyeIdx = _targetSkel.FindBone(eyeName);
+                if (eyeIdx < 0) continue;
+                Vector3 pivot = mPos[eyeIdx];
+                mRot[eyeIdx] = (eyeRot * mRot[eyeIdx]).Normalized();
+                foreach (int d in _descendants[eyeIdx])
+                {
+                    mPos[d] = pivot + eyeRot * (mPos[d] - pivot);
+                    mRot[d] = (eyeRot * mRot[d]).Normalized();
+                }
+            }
+        }
+
+        // Write updated Model-Space transforms back to Godot local bone poses so downstream manual edits & Customize+ layer cleanly
+        for (int k = 0; k < _topoOrder.Length; k++)
+        {
+            int i = _topoOrder[k];
+            int p = _targetSkel.Bones[i].ParentIndex;
+            if (p < 0 || p >= n || p == i)
+            {
+                _skel3D.SetBonePosePosition(i, mPos[i]);
+                _skel3D.SetBonePoseRotation(i, mRot[i]);
+                _skel3D.SetBonePoseScale(i, mScale[i]);
+            }
+            else
+            {
+                var invPRot = mRot[p].Inverse();
+                var lRot = (invPRot * mRot[i]).Normalized();
+                var lPos = SafeDiv(invPRot * (mPos[i] - mPos[p]), mScale[p]);
+                var lScale = SafeDiv(mScale[i], mScale[p]);
+                _skel3D.SetBonePosePosition(i, lPos);
+                _skel3D.SetBonePoseRotation(i, lRot);
+                _skel3D.SetBonePoseScale(i, lScale);
+            }
         }
     }
 

@@ -20,7 +20,7 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
 
 > **Legal Notice & Read-Only Mode**
 >
-> This repository **does not contain or distribute** any proprietary 3D models, textures, animations, or assets belonging to Square Enix. The application only reads `.sqpack` files and character `.dat` presets from a local *Final Fantasy XIV* installation that the user already owns, and never writes to or modifies the game folder. User-created files are stored exclusively in user directories (`%AppData%\XivCharViewer\Poses` for saved poses, `%AppData%\XivCharViewer\Mods` for imported `.pmp` mods, `%AppData%\XivCharViewer\CustomizePlus\templates` for saved Customize+ templates, `%AppData%\XivCharViewer\settings.json` for preferences, and `Pictures\XivCharViewer` for quick-saved photos).
+> This repository **does not contain or distribute** any proprietary 3D models, textures, animations, or assets belonging to Square Enix. The application only reads `.sqpack` files and character `.dat` presets from a local *Final Fantasy XIV* installation that the user already owns, and never writes to or modifies the game folder. User-created files are stored exclusively in user directories (`%AppData%\XivCharViewer\Poses` for saved poses, `%AppData%\XivCharViewer\Mods` for imported `.pmp` mods, `%AppData%\XivCharViewer\CustomizePlus\templates` for saved Customize+ templates, `%AppData%\XivCharViewer\StudioPresets` for GPose Studio presets, `%AppData%\XivCharViewer\settings.json` for preferences, and `Pictures\XivCharViewer` for quick-saved photos).
 
 ---
 
@@ -82,7 +82,13 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
 - **Brio Poses Integration (opt-in collapsible card):** auto-detects local Brio / Anamnesis pose libraries, imports **`.pose` (v1–v3)** and legacy **CMTool (`.cmp`)** files in Model Space with **Full / Body Only / Expression Only** scopes and **Rotation / Position / Scale** filters, and exports your current pose as a **Brio v3 `.pose`** file loadable directly inside GPose.
 - **Customize+ Integration & Live Bone Editor (opt-in collapsible card):** auto-detects local Customize+ **Profiles** (merging enabled templates) and **Templates (`.json` v4–v7)**, supports **Base64 GZip v7** clipboard import/export, and includes a real-time **Body & Bone Editor** (`Scale XYZ`, `Position XYZ`, `Rotation XYZ`, propagation toggles, `Mirror L⇄R`, and `.json` template saving).
 
-### Photo Studio (Screenshot & Interactive Crop)
+### GPose Pro Studio & Photo Capture (Screenshot & Interactive Crop)
+- **Dedicated `Studio` Tab (`Key 5`) with Save/Load Presets (`.json`):**
+  - **GPose Look-At (Camera & Mouse Cursor):** smoothly tracks the rendered camera center or live mouse pointer with **Eyes Only** or **Eyes + Head**, plus a top-bar quick toggle and **`F` key** to freeze/unfreeze the current gaze direction.
+  - **Cinematic Camera & Depth of Field (DoF / Bokeh):** adjustable **FOV** (`15°–70°`, *Portrait / Standard / Wide* presets), **Camera Roll** (`-45°..+45°`), and **DoF** with real-time **Auto-Focus** or manual focal distance, transition, and bokeh strength.
+  - **3 Positionable GPose Lights:** 3 independent *Omni* or *Directional* lights with RGB + temperature swatches, **Place at Camera**, ambient multiplier, optional 3D light markers (hidden on capture), and **6 lighting moods** (*Automatic, Soft Portrait, Dramatic, Neon Rim, Golden Sunset, Cool Moonlight*).
+  - **Color Filters, Bloom & Vignette:** **8 color grading presets** (*Natural, Cinematic, Warm/Golden, Cool/Ishgard, Pastel/Elpis, Vivid, Noir B&W, Sepia*), manual Exposure/Brightness/Contrast/Saturation, **Bloom / Glow**, and smooth **Vignette**.
+  - **Custom Backdrop Image:** load any local **PNG / JPG / WebP** behind the character with **Cover / Contain** fit, **Gaussian Blur**, **Brightness**, and optional studio floor toggle.
 - Clean **HUD-free** 3D capture at **1×** or **2× supersampled** resolution via the Photo button or `F12`.
 - **Character-only (transparent background):** automatically runs alpha-channel **Auto-Crop** to trim empty transparent margins tightly around the character with clean safety padding.
 - **With background / skybox:** opens an interactive **Preview & Canvas Crop** modal before exporting, featuring:

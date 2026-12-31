@@ -56,7 +56,10 @@ public partial class MainController : Control
 	private Button _railGearBtn = null!;
 	private Button _railAnimBtn = null!;
 	private Button _railPluginsBtn = null!;
+	private Button _railStudioBtn = null!;
 	private Button _railToggleBtn = null!;
+	private Button _lookAtQuickBtn = null!;
+	private HSlider? _topLightSlider;
 	private Button _fullscreenBtn = null!;
 	private OptionButton _skyboxOption = null!;
 	private Button _gridToggleBtn = null!;
@@ -125,8 +128,25 @@ public partial class MainController : Control
 	private GlamourPanel _glamourPanel = null!;
 	private PoseEmotePanel _poseEmotePanel = null!;
 	private PluginsPanel _pluginsPanel = null!;
+	private StudioGposePanel _studioPanel = null!;
 	private FileDialog _folderDialog = null!;
 	private FileDialog _savePresetFileDialog = null!;
+
+	// Studio GPose Pro live state (persisted across language HUD rebuilds)
+	private sealed record GposeLightRig(OmniLight3D Omni, DirectionalLight3D Dir, MeshInstance3D Marker, StandardMaterial3D MarkerMat);
+	private readonly StudioCameraSettings _studioCamSettings = new();
+	private readonly StudioLightingSettings _studioLightingSettings = new();
+	private readonly StudioPostProcessSettings _studioPostSettings = new();
+	private readonly StudioBackdropSettings _studioBackdropSettings = new();
+	private ShaderMaterial? _customBackdropMat;
+	private MeshInstance3D? _customBackdropMesh;
+	private ImageTexture? _customBackdropTex;
+	private string? _customBackdropInfo;
+	private GposeLightRig[] _gposeLights = [];
+	private CanvasLayer? _vignetteLayer;
+	private ShaderMaterial? _vignetteMat;
+	private ImageTexture? _colorGradeLut;
+	private float _skyboxBaseAmbientEnergy = 0.26f;
 
 	// 3D Studio
 	private SubViewportContainer _subContainer = null!;
@@ -468,6 +488,7 @@ public partial class MainController : Control
 		SetInspectorVisible(_inspectorVisible);
 		_skyboxOption.Select(_skyMode);
 		ApplyStudioSkybox(_skyMode);
+		SyncStudioUiFromState();
 		UpdateControlsHint();
 
 		if (_loadedGameDir is not null && _gameData is not null && _catalog is not null && _palettes is not null &&
@@ -533,6 +554,16 @@ public partial class MainController : Control
 		else if (!typing && key.Keycode == Key.Key4)
 		{
 			SelectTab(3);
+			GetViewport().SetInputAsHandled();
+		}
+		else if (!typing && key.Keycode == Key.Key5)
+		{
+			SelectTab(4);
+			GetViewport().SetInputAsHandled();
+		}
+		else if (!typing && key.Keycode == Key.F)
+		{
+			ToggleLookAtFreezeShortcut();
 			GetViewport().SetInputAsHandled();
 		}
 		else if (key.Keycode == Key.F12)
@@ -675,6 +706,12 @@ public partial class MainController : Control
 		faceCamBtn.Pressed += () => _camera.FocusFace();
 		topBarRow.AddChild(faceCamBtn);
 
+		_lookAtQuickBtn = new Button { Text = L.T("cam.lookat"), TooltipText = L.T("cam.lookat.tip"), FocusMode = FocusModeEnum.Click };
+		_lookAtQuickBtn.AddThemeFontSizeOverride("font_size", 11);
+		XivTheme.StylePillActionButton(_lookAtQuickBtn, highlighted: _poseController?.LookAtMode != LookAtMode.Off);
+		_lookAtQuickBtn.Pressed += CycleQuickLookAt;
+		topBarRow.AddChild(_lookAtQuickBtn);
+
 		var lightLbl = new Label { Text = L.T("cam.light"), Modulate = XivTheme.TextMuted };
 		lightLbl.AddThemeFontSizeOverride("font_size", 11);
 		topBarRow.AddChild(lightLbl);
@@ -682,19 +719,22 @@ public partial class MainController : Control
 		var lightSlider = new HSlider
 		{
 			MinValue = 0.45,
-			MaxValue = 1.55,
-			Step = 0.05,
+			MaxValue = 1.65,
+			Step = 0.02,
 			Value = _studioExposure,
 			CustomMinimumSize = new Vector2(74, 0),
 			SizeFlagsVertical = SizeFlags.ShrinkCenter,
 			TooltipText = L.T("cam.light.tip"),
 			FocusMode = FocusModeEnum.Click
 		};
+		_topLightSlider = lightSlider;
 		lightSlider.ValueChanged += val =>
 		{
 			_studioExposure = (float)val;
+			_studioPostSettings.Exposure = _studioExposure;
 			if (_studioEnv is not null)
 				_studioEnv.TonemapExposure = _studioExposure;
+			_studioPanel?.SyncExposureFromToolbar(_studioExposure);
 		};
 		topBarRow.AddChild(lightSlider);
 
@@ -786,10 +826,10 @@ public partial class MainController : Control
 			AnchorBottom = 0.5f,
 			OffsetLeft = -88,
 			OffsetRight = 0,
-			OffsetTop = -230,
-			OffsetBottom = 230
+			OffsetTop = -258,
+			OffsetBottom = 258
 		};
-		railVBox.AddThemeConstantOverride("separation", 6);
+		railVBox.AddThemeConstantOverride("separation", 5);
 		_hudRoot.AddChild(railVBox);
 
 		var lbWrap = new CenterContainer();
@@ -800,11 +840,12 @@ public partial class MainController : Control
 		_railGearBtn = CreateRailButton(L.T("tab.glamour.rail"), L.T("tab.glamour.tip"), 1);
 		_railAnimBtn = CreateRailButton(L.T("tab.anim.rail"), L.T("tab.anim.tip"), 2);
 		_railPluginsBtn = CreateRailButton(L.T("tab.plugins.rail"), L.T("tab.plugins.tip"), 3);
+		_railStudioBtn = CreateRailButton(L.T("tab.studio.rail"), L.T("tab.studio.tip"), 4);
 
 		_railToggleBtn = new Button
 		{
 			Text = _inspectorVisible ? L.T("rail.hide") : L.T("rail.show"),
-			CustomMinimumSize = new Vector2(88, 48),
+			CustomMinimumSize = new Vector2(88, 44),
 			TooltipText = L.T("rail.toggle.tip"),
 			FocusMode = FocusModeEnum.Click
 		};
@@ -816,6 +857,7 @@ public partial class MainController : Control
 		railVBox.AddChild(_railGearBtn);
 		railVBox.AddChild(_railAnimBtn);
 		railVBox.AddChild(_railPluginsBtn);
+		railVBox.AddChild(_railStudioBtn);
 
 		var rbWrap = new CenterContainer();
 		rbWrap.AddChild(XboxGlyph.CreateAutoVisible(XboxButtonGlyph.RB, 19f));
@@ -881,8 +923,9 @@ public partial class MainController : Control
 		var gearPage = BuildGlamourTabPage();
 		var animPage = BuildAnimationTabPage();
 		var pluginsPage = BuildPluginsTabPage();
+		var studioPage = BuildStudioTabPage();
 
-		_tabPages = [charPage, gearPage, animPage, pluginsPage];
+		_tabPages = [charPage, gearPage, animPage, pluginsPage, studioPage];
 		foreach (var page in _tabPages)
 		{
 			page.SetAnchorsPreset(LayoutPreset.FullRect);
@@ -1130,7 +1173,7 @@ public partial class MainController : Control
 		var btn = new Button
 		{
 			Text = text,
-			CustomMinimumSize = new Vector2(88, 72),
+			CustomMinimumSize = new Vector2(88, 62),
 			TooltipText = tooltip,
 			FocusMode = FocusModeEnum.Click
 		};
@@ -1154,13 +1197,15 @@ public partial class MainController : Control
 		XivTheme.StyleRailButton(_railGearBtn, _activeTabIndex == 1 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railAnimBtn, _activeTabIndex == 2 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railPluginsBtn, _activeTabIndex == 3 && _inspectorVisible);
+		XivTheme.StyleRailButton(_railStudioBtn, _activeTabIndex == 4 && _inspectorVisible);
 
 		string tabTitle = _activeTabIndex switch
 		{
 			0 => L.T("tab.character.title"),
 			1 => L.T("tab.glamour.title"),
 			2 => L.T("tab.anim.title"),
-			_ => L.T("tab.plugins.title")
+			3 => L.T("tab.plugins.title"),
+			_ => L.T("tab.studio.title")
 		};
 		_drawerTitleLabel.Text = tabTitle;
 		_breadcrumbLabel.Text = $"XIV CHAR VIEWER  /  {tabTitle}";
@@ -1176,6 +1221,7 @@ public partial class MainController : Control
 		XivTheme.StyleRailButton(_railGearBtn, _activeTabIndex == 1 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railAnimBtn, _activeTabIndex == 2 && _inspectorVisible);
 		XivTheme.StyleRailButton(_railPluginsBtn, _activeTabIndex == 3 && _inspectorVisible);
+		XivTheme.StyleRailButton(_railStudioBtn, _activeTabIndex == 4 && _inspectorVisible);
 
 		// Center the character cleanly when the panel is hidden, or shift gently left when panel is open
 		if (_camera is not null)
@@ -1317,11 +1363,18 @@ public partial class MainController : Control
 		bool origTransparent = _subViewport.TransparentBg;
 		bool origDomeVis = _backdropDome?.Visible ?? true;
 		bool origFloorVis = _floorMesh?.Visible ?? true;
+		bool origCustomBgVis = _customBackdropMesh?.Visible ?? false;
+		bool origVignetteVis = _vignetteLayer?.Visible ?? false;
+		bool[] origMarkerVis = _gposeLights.Select(l => l.Marker.Visible).ToArray();
 		var origBgMode = _studioEnv.BackgroundMode;
 		var origBgColor = _studioEnv.BackgroundColor;
 
 		try
 		{
+			// Never include 3D light gizmo markers in exported photos
+			foreach (var rig in _gposeLights)
+				rig.Marker.Visible = false;
+
 			int targetW = Math.Clamp(origSize.X * (doubleResolution ? 2 : 1), 64, 7680);
 			int targetH = Math.Clamp(origSize.Y * (doubleResolution ? 2 : 1), 64, 4320);
 
@@ -1338,6 +1391,8 @@ public partial class MainController : Control
 				_studioEnv.BackgroundColor = new Color(0f, 0f, 0f, 0f);
 				if (_backdropDome is not null) _backdropDome.Visible = false;
 				if (_floorMesh is not null) _floorMesh.Visible = false;
+				if (_customBackdropMesh is not null) _customBackdropMesh.Visible = false;
+				if (_vignetteLayer is not null) _vignetteLayer.Visible = false;
 			}
 
 			// Wait two full render passes so the resized / transparent viewport finishes drawing cleanly
@@ -1362,6 +1417,10 @@ public partial class MainController : Control
 			_studioEnv.BackgroundColor = origBgColor;
 			if (_backdropDome is not null) _backdropDome.Visible = origDomeVis;
 			if (_floorMesh is not null) _floorMesh.Visible = origFloorVis;
+			if (_customBackdropMesh is not null) _customBackdropMesh.Visible = origCustomBgVis;
+			if (_vignetteLayer is not null) _vignetteLayer.Visible = origVignetteVis;
+			for (int i = 0; i < Math.Min(origMarkerVis.Length, _gposeLights.Length); i++)
+				_gposeLights[i].Marker.Visible = origMarkerVis[i];
 			if (doubleResolution)
 			{
 				_subViewport.Size = origSize;
@@ -1428,8 +1487,11 @@ public partial class MainController : Control
 		_floorMat?.SetShaderParameter("sky_mode", _skyMode);
 		_floorMat?.SetShaderParameter("show_grid", _showStudioGrid && !isChroma);
 
+		bool hasCustomBg = _customBackdropTex is not null;
+		if (_backdropDome is not null)
+			_backdropDome.Visible = !hasCustomBg;
 		if (_floorMesh is not null)
-			_floorMesh.Visible = !isChroma;
+			_floorMesh.Visible = hasCustomBg ? _studioBackdropSettings.ShowFloorWithImage : !isChroma;
 
 		_gridToggleBtn.Disabled = isChroma;
 		XivTheme.StylePillActionButton(_gridToggleBtn, highlighted: _showStudioGrid && !isChroma);
@@ -1530,6 +1592,7 @@ public partial class MainController : Control
 		Color fillCol, float fillE, Vector3 fillRot,
 		Color rimCol, float rimE, Vector3 rimRot)
 	{
+		_skyboxBaseAmbientEnergy = ambEnergy;
 		if (_skyMat is not null)
 		{
 			_skyMat.SkyTopColor = skyTop;
@@ -1538,7 +1601,11 @@ public partial class MainController : Control
 			_skyMat.SkyEnergyMultiplier = skyEnergy;
 		}
 		if (_studioEnv is not null)
-			_studioEnv.AmbientLightEnergy = ambEnergy;
+		{
+			_studioEnv.AmbientLightEnergy = _studioLightingSettings.UseCustomLights
+				? ambEnergy * _studioLightingSettings.AmbientMultiplier
+				: ambEnergy;
+		}
 
 		if (_keyLight is not null)
 		{
@@ -2069,6 +2136,435 @@ public partial class MainController : Control
 		return poseScroll;
 	}
 
+	private Control BuildStudioTabPage()
+	{
+		var studioScroll = new ScrollContainer
+		{
+			SizeFlagsVertical = SizeFlags.ExpandFill,
+			HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+			FollowFocus = true
+		};
+
+		var studioPad = new MarginContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+		studioPad.AddThemeConstantOverride("margin_right", 6);
+		studioPad.AddThemeConstantOverride("margin_top", 2);
+		studioPad.AddThemeConstantOverride("margin_bottom", 8);
+		studioScroll.AddChild(studioPad);
+
+		_studioPanel = new StudioGposePanel { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+		_studioPanel.LookAtModeChanged += OnLookAtModeChanged;
+		_studioPanel.LookAtTargetChanged += OnLookAtTargetChanged;
+		_studioPanel.LookAtFrozenChanged += OnLookAtFrozenChanged;
+		_studioPanel.CameraSettingsChanged += ApplyStudioCameraSettings;
+		_studioPanel.ResetCameraOpticsRequested += OnResetStudioCameraOptics;
+		_studioPanel.LightingSettingsChanged += ApplyStudioLightingSettings;
+		_studioPanel.PlaceLightAtCameraRequested += OnPlaceLightAtCamera;
+		_studioPanel.PostProcessSettingsChanged += ApplyStudioPostProcessSettings;
+		_studioPanel.BackdropImageSelected += LoadCustomBackdropImage;
+		_studioPanel.BackdropImageCleared += ClearCustomBackdropImage;
+		_studioPanel.BackdropSettingsChanged += ApplyCustomBackdropSettings;
+		_studioPanel.SavePresetRequested += OnSaveStudioPreset;
+		_studioPanel.LoadPresetRequested += OnLoadStudioPreset;
+		_studioPanel.DeletePresetRequested += OnDeleteStudioPreset;
+		studioPad.AddChild(_studioPanel);
+
+		return studioScroll;
+	}
+
+	private void CycleQuickLookAt()
+	{
+		if (_poseController is null) return;
+		var next = _poseController.LookAtMode switch
+		{
+			LookAtMode.Off => LookAtMode.EyesOnly,
+			LookAtMode.EyesOnly => LookAtMode.EyesAndHead,
+			_ => LookAtMode.Off
+		};
+		OnLookAtModeChanged(next);
+		_studioPanel?.SyncLookAtUi(next, _poseController.LookAtTarget, _poseController.LookAtFrozen);
+	}
+
+	private void OnLookAtModeChanged(LookAtMode mode)
+	{
+		_poseController?.SetLookAtMode(mode);
+		UpdateLookAtQuickButton(mode, _poseController?.LookAtFrozen ?? false);
+	}
+
+	private void OnLookAtTargetChanged(LookAtTarget target)
+	{
+		_poseController?.SetLookAtTarget(target);
+	}
+
+	private void OnLookAtFrozenChanged(bool frozen)
+	{
+		if (_poseController is null) return;
+		_poseController.SetLookAtFrozen(frozen);
+		UpdateLookAtQuickButton(_poseController.LookAtMode, _poseController.LookAtFrozen);
+	}
+
+	private void ToggleLookAtFreezeShortcut()
+	{
+		if (_poseController is null) return;
+		if (_poseController.LookAtMode == LookAtMode.Off)
+		{
+			// Conveniently enable Eyes Only tracking and freeze if user presses F while Look-At was Off
+			_poseController.SetLookAtMode(LookAtMode.EyesOnly);
+			_poseController.SetLookAtFrozen(true);
+		}
+		else
+		{
+			_poseController.SetLookAtFrozen(!_poseController.LookAtFrozen);
+		}
+
+		bool frozen = _poseController.LookAtFrozen;
+		UpdateLookAtQuickButton(_poseController.LookAtMode, frozen);
+		_studioPanel?.SyncLookAtUi(_poseController.LookAtMode, _poseController.LookAtTarget, frozen);
+		_statusLabel.Text = L.T(frozen ? "studio.lookat.frozen_on" : "studio.lookat.frozen_off");
+	}
+
+	private void UpdateLookAtQuickButton(LookAtMode mode, bool frozen = false)
+	{
+		if (_lookAtQuickBtn is null || !IsInstanceValid(_lookAtQuickBtn))
+			return;
+		string suffix = mode switch
+		{
+			LookAtMode.EyesOnly => frozen ? " • ◉🔒" : " • ◉",
+			LookAtMode.EyesAndHead => frozen ? " • ◎🔒" : " • ◎",
+			_ => ""
+		};
+		_lookAtQuickBtn.Text = L.T("cam.lookat") + suffix;
+		XivTheme.StylePillActionButton(_lookAtQuickBtn, highlighted: mode != LookAtMode.Off);
+	}
+
+	private void ApplyStudioCameraSettings(StudioCameraSettings cam)
+	{
+		if (_camera is null) return;
+		_camera.SetFieldOfView(cam.Fov);
+		_camera.SetRollDegrees(cam.RollDegrees);
+		_camera.ApplyDofSettings(cam.DofEnabled, cam.DofAutoFocus, cam.DofFocusDistance, cam.DofTransition, cam.DofBlurAmount);
+	}
+
+	private void OnResetStudioCameraOptics()
+	{
+		_camera?.ResetCameraOptics();
+		SyncStudioUiFromState();
+	}
+
+	private void LoadCustomBackdropImage(string path)
+	{
+		try
+		{
+			var img = Image.LoadFromFile(path);
+			if (img is null || img.IsEmpty())
+			{
+				_statusLabel.Text = L.F("studio.bg.load_err", Path.GetFileName(path));
+				return;
+			}
+
+			_customBackdropTex = ImageTexture.CreateFromImage(img);
+			_studioBackdropSettings.ImagePath = path;
+			_customBackdropInfo = L.F("studio.bg.loaded", Path.GetFileName(path), img.GetWidth(), img.GetHeight());
+
+			if (_customBackdropMat is not null)
+			{
+				_customBackdropMat.SetShaderParameter("backdrop_tex", _customBackdropTex);
+				_customBackdropMat.SetShaderParameter("has_tex", true);
+				_customBackdropMat.SetShaderParameter("tex_aspect", img.GetWidth() / (float)Math.Max(1, img.GetHeight()));
+			}
+			if (_customBackdropMesh is not null)
+				_customBackdropMesh.Visible = true;
+			if (_backdropDome is not null)
+				_backdropDome.Visible = false;
+			if (_floorMesh is not null)
+				_floorMesh.Visible = _studioBackdropSettings.ShowFloorWithImage;
+
+			ApplyCustomBackdropSettings(_studioBackdropSettings);
+			_studioPanel?.SetBackdropStatus(_customBackdropInfo, hasImage: true);
+			_statusLabel.Text = _customBackdropInfo;
+		}
+		catch (Exception ex)
+		{
+			_statusLabel.Text = L.F("studio.bg.load_err", ex.Message);
+		}
+	}
+
+	private void ClearCustomBackdropImage()
+	{
+		_customBackdropTex = null;
+		_customBackdropInfo = null;
+		_studioBackdropSettings.ImagePath = null;
+		if (_customBackdropMat is not null)
+			_customBackdropMat.SetShaderParameter("has_tex", false);
+		if (_customBackdropMesh is not null)
+			_customBackdropMesh.Visible = false;
+		if (_backdropDome is not null)
+			_backdropDome.Visible = true;
+		ApplyStudioSkybox(_skyMode);
+	}
+
+	private void ApplyCustomBackdropSettings(StudioBackdropSettings bg)
+	{
+		if (_customBackdropMat is not null)
+		{
+			_customBackdropMat.SetShaderParameter("fit_mode", (int)bg.FitMode);
+			_customBackdropMat.SetShaderParameter("blur_amount", bg.BlurAmount);
+			_customBackdropMat.SetShaderParameter("brightness", bg.Brightness);
+		}
+		if (_customBackdropTex is not null && _floorMesh is not null)
+			_floorMesh.Visible = bg.ShowFloorWithImage;
+	}
+
+	private void ApplyStudioLightingSettings(StudioLightingSettings settings)
+	{
+		settings.EnsureValid();
+		bool custom = settings.UseCustomLights;
+
+		if (_keyLight is not null) _keyLight.Visible = !custom;
+		if (_fillLight is not null) _fillLight.Visible = !custom;
+		if (_rimLight is not null) _rimLight.Visible = !custom;
+
+		if (_studioEnv is not null)
+		{
+			_studioEnv.AmbientLightEnergy = custom
+				? _skyboxBaseAmbientEnergy * settings.AmbientMultiplier
+				: _skyboxBaseAmbientEnergy;
+		}
+
+		for (int i = 0; i < Math.Min(_gposeLights.Length, settings.Lights.Length); i++)
+		{
+			var rig = _gposeLights[i];
+			var slot = settings.Lights[i];
+			var (r, g, b) = StudioLightMath.ParseHexRgb(slot.ColorHex);
+			var col = new Color(r, g, b, 1f);
+			var (lx, ly, lz) = StudioLightMath.OrbitalToCartesian(slot.AzimuthDegrees, slot.Height, slot.Distance);
+			var pos = new Vector3(lx, ly, lz);
+
+			bool active = custom && slot.Enabled;
+			bool isOmni = slot.Type == StudioLightType.Omni;
+
+			rig.Omni.Visible = active && isOmni;
+			rig.Omni.Position = pos;
+			rig.Omni.LightColor = col;
+			// Calibrated so intensity 1.0 illuminates cleanly at ~2m distance with physically smooth falloff
+			rig.Omni.LightEnergy = slot.Intensity * 2.15f;
+			rig.Omni.OmniRange = slot.Range;
+			rig.Omni.ShadowEnabled = slot.CastShadows;
+
+			rig.Dir.Visible = active && !isOmni;
+			rig.Dir.Position = pos;
+			var target = new Vector3(0f, 1.05f, 0f);
+			if (pos.DistanceSquaredTo(target) > 0.001f)
+				rig.Dir.LookAt(target, Vector3.Up);
+			rig.Dir.LightColor = col;
+			rig.Dir.LightEnergy = slot.Intensity;
+			rig.Dir.ShadowEnabled = slot.CastShadows;
+
+			rig.Marker.Visible = active && isOmni && settings.ShowLightMarkers;
+			rig.Marker.Position = pos;
+			rig.MarkerMat.AlbedoColor = col;
+		}
+	}
+
+	private void OnPlaceLightAtCamera(int lightIndex)
+	{
+		if (_camera is null) return;
+		_studioLightingSettings.EnsureValid();
+		int idx = Math.Clamp(lightIndex, 0, 2);
+		var camPos = _camera.GlobalPosition;
+		var (az, height, dist) = StudioLightMath.CartesianToOrbital(camPos.X, camPos.Y, camPos.Z);
+
+		_studioLightingSettings.UseCustomLights = true;
+		var slot = _studioLightingSettings.Lights[idx];
+		slot.Enabled = true;
+		slot.AzimuthDegrees = az;
+		slot.Height = height;
+		slot.Distance = dist;
+
+		ApplyStudioLightingSettings(_studioLightingSettings);
+		_studioPanel?.SyncLightingFromModel();
+		_statusLabel.Text = L.F("studio.lights.placed_cam", idx + 1);
+	}
+
+	private void ApplyStudioPostProcessSettings(StudioPostProcessSettings settings)
+	{
+		settings.Normalize();
+		_studioExposure = settings.Exposure;
+
+		if (_topLightSlider is not null && IsInstanceValid(_topLightSlider))
+			_topLightSlider.SetValueNoSignal(_studioExposure);
+
+		if (_studioEnv is not null)
+		{
+			_studioEnv.TonemapExposure = settings.Exposure;
+			_studioEnv.AdjustmentEnabled = true;
+			_studioEnv.AdjustmentBrightness = settings.Brightness;
+			_studioEnv.AdjustmentContrast = settings.Contrast;
+			_studioEnv.AdjustmentSaturation = settings.Saturation;
+
+			if (settings.TintStrength > 0.005f || settings.SepiaAmount > 0.005f)
+			{
+				_colorGradeLut = BuildColorGradeLutTexture(settings);
+				_studioEnv.AdjustmentColorCorrection = _colorGradeLut;
+			}
+			else
+			{
+				_studioEnv.AdjustmentColorCorrection = null;
+				_colorGradeLut = null;
+			}
+
+			_studioEnv.GlowEnabled = settings.BloomEnabled;
+			if (settings.BloomEnabled)
+			{
+				_studioEnv.GlowNormalized = true;
+				_studioEnv.GlowIntensity = settings.BloomIntensity;
+				_studioEnv.GlowStrength = 0.85f;
+				_studioEnv.GlowBloom = 0.16f;
+				_studioEnv.GlowHdrThreshold = settings.BloomThreshold;
+				_studioEnv.GlowBlendMode = global::Godot.Environment.GlowBlendModeEnum.Softlight;
+			}
+		}
+
+		if (_vignetteMat is not null && _vignetteLayer is not null)
+		{
+			_vignetteMat.SetShaderParameter("vignette_strength", settings.Vignette);
+			_vignetteLayer.Visible = settings.Vignette > 0.005f;
+		}
+	}
+
+	private static ImageTexture BuildColorGradeLutTexture(StudioPostProcessSettings settings)
+	{
+		var (tr, tg, tb) = StudioLightMath.ParseHexRgb(settings.TintHex);
+		float tintStr = settings.TintStrength;
+		float sepia = settings.SepiaAmount;
+
+		var img = Image.CreateEmpty(256, 1, false, Image.Format.Rgb8);
+		for (int i = 0; i < 256; i++)
+		{
+			float t = i / 255f;
+			float r = t;
+			float g = t;
+			float b = t;
+
+			if (sepia > 0.001f)
+			{
+				// Classic warm parchment curve (applied after saturation reduction)
+				float sr = MathF.Min(1f, MathF.Pow(t, 0.88f) * 1.07f + 0.025f);
+				float sg = MathF.Min(1f, MathF.Pow(t, 0.98f) * 0.96f + 0.012f);
+				float sb = MathF.Min(1f, MathF.Pow(t, 1.15f) * 0.78f);
+				r = Mathf.Lerp(r, sr, sepia);
+				g = Mathf.Lerp(g, sg, sepia);
+				b = Mathf.Lerp(b, sb, sepia);
+			}
+
+			if (tintStr > 0.001f)
+			{
+				// Filmic midtone-weighted tint so pure blacks stay crisp and highlights gently take color
+				float midWeight = tintStr * (0.35f + 0.65f * MathF.Sin(t * MathF.PI));
+				r = Mathf.Lerp(r, r * (0.65f + 0.55f * tr), midWeight);
+				g = Mathf.Lerp(g, g * (0.65f + 0.55f * tg), midWeight);
+				b = Mathf.Lerp(b, b * (0.65f + 0.55f * tb), midWeight);
+			}
+
+			img.SetPixel(i, 0, new Color(
+				Math.Clamp(r, 0f, 1f),
+				Math.Clamp(g, 0f, 1f),
+				Math.Clamp(b, 0f, 1f),
+				1f));
+		}
+		return ImageTexture.CreateFromImage(img);
+	}
+
+	private void OnSaveStudioPreset(string name)
+	{
+		try
+		{
+			var preset = new StudioGposePreset
+			{
+				Name = name,
+				SkyboxMode = _skyMode,
+				LookAtMode = _poseController?.LookAtMode ?? LookAtMode.Off,
+				LookAtTarget = _poseController?.LookAtTarget ?? LookAtTarget.Camera
+			};
+			preset.Camera.CopyFrom(_studioCamSettings);
+			preset.Lighting.CopyFrom(_studioLightingSettings);
+			preset.PostProcess.CopyFrom(_studioPostSettings);
+			preset.Backdrop.CopyFrom(_studioBackdropSettings);
+
+			string savedPath = StudioPresetService.SavePreset(preset);
+			_studioPanel?.RefreshPresetList(savedPath);
+			_statusLabel.Text = L.F("studio.preset.saved", preset.Name);
+		}
+		catch (Exception ex)
+		{
+			_statusLabel.Text = $"Error saving preset: {ex.Message}";
+		}
+	}
+
+	private void OnLoadStudioPreset(string filePath)
+	{
+		var preset = StudioPresetService.LoadPresetFile(filePath);
+		if (preset is null)
+		{
+			_statusLabel.Text = L.T("studio.preset.load_err");
+			return;
+		}
+
+		_studioCamSettings.CopyFrom(preset.Camera);
+		_studioLightingSettings.CopyFrom(preset.Lighting);
+		_studioPostSettings.CopyFrom(preset.PostProcess);
+		_studioBackdropSettings.CopyFrom(preset.Backdrop);
+
+		if (_skyboxOption is not null && IsInstanceValid(_skyboxOption))
+			_skyboxOption.Select(Math.Clamp(preset.SkyboxMode, 0, 9));
+		ApplyStudioSkybox(preset.SkyboxMode);
+
+		OnLookAtModeChanged(preset.LookAtMode);
+		OnLookAtTargetChanged(preset.LookAtTarget);
+		ApplyStudioCameraSettings(_studioCamSettings);
+		ApplyStudioLightingSettings(_studioLightingSettings);
+		ApplyStudioPostProcessSettings(_studioPostSettings);
+
+		if (!string.IsNullOrWhiteSpace(_studioBackdropSettings.ImagePath) &&
+		    File.Exists(_studioBackdropSettings.ImagePath))
+		{
+			LoadCustomBackdropImage(_studioBackdropSettings.ImagePath);
+		}
+		else
+		{
+			ClearCustomBackdropImage();
+		}
+
+		SyncStudioUiFromState();
+		_statusLabel.Text = L.F("studio.preset.loaded", preset.Name);
+	}
+
+	private void OnDeleteStudioPreset(string filePath)
+	{
+		string display = Path.GetFileNameWithoutExtension(filePath);
+		if (StudioPresetService.DeletePresetFile(filePath))
+		{
+			_studioPanel?.RefreshPresetList();
+			_statusLabel.Text = L.F("studio.preset.deleted", display);
+		}
+	}
+
+	private void SyncStudioUiFromState()
+	{
+		var mode = _poseController?.LookAtMode ?? LookAtMode.Off;
+		var target = _poseController?.LookAtTarget ?? LookAtTarget.Camera;
+		bool frozen = _poseController?.LookAtFrozen ?? false;
+		UpdateLookAtQuickButton(mode, frozen);
+		_studioPanel?.SyncState(
+			mode,
+			target,
+			frozen,
+			_studioCamSettings,
+			_studioLightingSettings,
+			_studioPostSettings,
+			_studioBackdropSettings,
+			_customBackdropInfo);
+	}
+
 	private void BuildStudioScene(SubViewport viewport)
 	{
 		_skyMat = new ProceduralSkyMaterial
@@ -2121,6 +2617,23 @@ public partial class MainController : Control
 			};
 			_backdropDome.SetSurfaceOverrideMaterial(0, _backdropMat);
 			viewport.AddChild(_backdropDome);
+		}
+
+		// Custom Image Backdrop (screen-space far-plane quad rendered strictly behind all 3D geometry!)
+		var customBgShader = GD.Load<Shader>("res://Shaders/custom_backdrop.gdshader");
+		if (customBgShader is not null)
+		{
+			_customBackdropMat = new ShaderMaterial { Shader = customBgShader };
+			_customBackdropMesh = new MeshInstance3D
+			{
+				Name = "CustomBackdropPlane",
+				Mesh = new QuadMesh { Size = new Vector2(2f, 2f) },
+				ExtraCullMargin = 16384f,
+				CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+				Visible = false
+			};
+			_customBackdropMesh.SetSurfaceOverrideMaterial(0, _customBackdropMat);
+			viewport.AddChild(_customBackdropMesh);
 		}
 
 		// Adaptive Studio Floor with turntable markings & seamless horizon fade
@@ -2179,6 +2692,70 @@ public partial class MainController : Control
 		};
 		viewport.AddChild(_rimLight);
 
+		// 3 Positionable GPose Lights (Omni / Directional + optional 3D gizmo markers hidden on photo capture)
+		var gposeLightsRoot = new Node3D { Name = "GposeLights" };
+		viewport.AddChild(gposeLightsRoot);
+		_gposeLights = new GposeLightRig[3];
+		for (int i = 0; i < 3; i++)
+		{
+			var omni = new OmniLight3D
+			{
+				Name = $"GposeOmni_{i + 1}",
+				Visible = false,
+				OmniAttenuation = 1.15f,
+				ShadowBlur = 3.5f,
+				ShadowOpacity = 0.45f,
+				ShadowBias = 0.04f
+			};
+			var dir = new DirectionalLight3D
+			{
+				Name = $"GposeDir_{i + 1}",
+				Visible = false,
+				ShadowBlur = 3.8f,
+				ShadowOpacity = 0.45f,
+				ShadowBias = 0.03f,
+				DirectionalShadowMaxDistance = 12f
+			};
+			var markerMat = new StandardMaterial3D
+			{
+				ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+				AlbedoColor = Colors.White
+			};
+			var marker = new MeshInstance3D
+			{
+				Name = $"GposeMarker_{i + 1}",
+				Mesh = new SphereMesh { Radius = 0.055f, Height = 0.11f, RadialSegments = 16, Rings = 8 },
+				CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+				Visible = false
+			};
+			marker.SetSurfaceOverrideMaterial(0, markerMat);
+
+			gposeLightsRoot.AddChild(omni);
+			gposeLightsRoot.AddChild(dir);
+			gposeLightsRoot.AddChild(marker);
+			_gposeLights[i] = new GposeLightRig(omni, dir, marker, markerMat);
+		}
+
+		// Cinematic Vignette overlay inside the SubViewport (included in 1x/2x opaque captures, hidden in transparent PNGs)
+		var postShader = GD.Load<Shader>("res://Shaders/gpose_post.gdshader");
+		if (postShader is not null)
+		{
+			_vignetteMat = new ShaderMaterial { Shader = postShader };
+			_vignetteMat.SetShaderParameter("vignette_strength", 0.0f);
+			_vignetteLayer = new CanvasLayer { Name = "GposeVignetteLayer", Layer = 10, Visible = false };
+			var vigRect = new ColorRect
+			{
+				MouseFilter = MouseFilterEnum.Ignore,
+				Material = _vignetteMat
+			};
+			vigRect.SetAnchorsPreset(LayoutPreset.FullRect);
+			_vignetteLayer.AddChild(vigRect);
+			viewport.AddChild(_vignetteLayer);
+		}
+
+		ApplyStudioLightingSettings(_studioLightingSettings);
+		ApplyStudioPostProcessSettings(_studioPostSettings);
+
 		_characterRoot = new Node3D { Name = "CharacterRoot" };
 		viewport.AddChild(_characterRoot);
 		_assembler = new CharacterAssembler(_characterRoot);
@@ -2199,6 +2776,7 @@ public partial class MainController : Control
 			FramingBiasX = 0.13f
 		};
 		viewport.AddChild(_camera);
+		_poseController.BindCamera(_camera, viewport, _subContainer);
 	}
 
 	private void InitializeGameData(string gameDir)

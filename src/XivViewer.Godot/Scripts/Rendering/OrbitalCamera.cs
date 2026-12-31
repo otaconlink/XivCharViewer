@@ -14,6 +14,15 @@ public partial class OrbitalCamera : Camera3D
     public float Distance { get; set; } = 2.6f;
     public float Yaw { get; set; } = 0f;
     public float Pitch { get; set; } = -0.07f;
+    public float RollDegrees { get; set; } = 0f;
+
+    // GPose Depth of Field (Bokeh) controls backed by Godot CameraAttributesPractical
+    private CameraAttributesPractical? _dofAttributes;
+    private bool _dofEnabled;
+    private bool _dofAutoFocus = true;
+    private float _dofManualDistance = 2.6f;
+    private float _dofTransition = 1.6f;
+    private float _dofBlurAmount = 0.12f;
 
     /// <summary>
     /// Normalized horizontal framing bias (e.g. +0.13 shifts character slightly left of center
@@ -124,6 +133,63 @@ public partial class OrbitalCamera : Camera3D
 
         if (autoReframe)
             FocusFullBody(keepAngles: true);
+    }
+
+    public void SetFieldOfView(float fovDegrees)
+    {
+        Fov = Mathf.Clamp(fovDegrees, 15f, 70f);
+        UpdateHOffset();
+    }
+
+    public void SetRollDegrees(float rollDegrees)
+    {
+        RollDegrees = Mathf.Clamp(rollDegrees, -45f, 45f);
+        UpdateTransform();
+    }
+
+    public void ApplyDofSettings(bool enabled, bool autoFocus, float manualDistance, float transition, float blurAmount)
+    {
+        _dofEnabled = enabled;
+        _dofAutoFocus = autoFocus;
+        _dofManualDistance = Mathf.Clamp(manualDistance, 0.35f, 10.0f);
+        _dofTransition = Mathf.Clamp(transition, 0.25f, 6.0f);
+        _dofBlurAmount = Mathf.Clamp(blurAmount, 0.01f, 0.45f);
+
+        if (!_dofEnabled)
+        {
+            if (_dofAttributes is not null)
+                _dofAttributes.DofBlurFarEnabled = false;
+            Attributes = null;
+            return;
+        }
+
+        _dofAttributes ??= new CameraAttributesPractical();
+        _dofAttributes.DofBlurFarEnabled = true;
+        _dofAttributes.DofBlurNearEnabled = false;
+        _dofAttributes.DofBlurAmount = _dofBlurAmount;
+        _dofAttributes.DofBlurFarTransition = _dofTransition;
+        UpdateDofFocusDistance();
+        Attributes = _dofAttributes;
+    }
+
+    public void ResetCameraOptics()
+    {
+        Fov = 36f;
+        RollDegrees = 0f;
+        ApplyDofSettings(false, true, Distance, 1.6f, 0.12f);
+        UpdateTransform();
+    }
+
+    private void UpdateDofFocusDistance()
+    {
+        if (!_dofEnabled || _dofAttributes is null)
+            return;
+
+        // When AutoFocus is active, keep the character sharp and begin blurring right behind them!
+        float focusDist = _dofAutoFocus
+            ? Mathf.Max(0.40f, Distance + 0.45f)
+            : _dofManualDistance;
+        _dofAttributes.DofBlurFarDistance = focusDist;
     }
 
     public void FocusFullBody(bool keepAngles = false)
@@ -350,7 +416,10 @@ public partial class OrbitalCamera : Camera3D
 
         Position = Target + offset;
         LookAt(Target, Vector3.Up);
+        if (Mathf.Abs(RollDegrees) > 0.01f)
+            RotateObjectLocal(Vector3.Back, Mathf.DegToRad(RollDegrees));
         UpdateHOffset();
+        UpdateDofFocusDistance();
     }
 
     private void UpdateHOffset()

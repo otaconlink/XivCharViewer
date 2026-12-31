@@ -20,7 +20,7 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 
 > **Aviso Legal e Modo Somente Leitura**
 >
-> Este repositório **não contém nem distribui** nenhum asset, modelo 3D, textura, animação ou dado proprietário da Square Enix. O aplicativo apenas lê os arquivos `.sqpack` e presets `.dat` da instalação local de *Final Fantasy XIV* que o próprio usuário já possui no PC, sem escrever ou modificar nada na pasta do jogo. Arquivos gerados pelo usuário ficam exclusivamente em pastas locais do usuário (`%AppData%\XivCharViewer\Poses` para poses, `%AppData%\XivCharViewer\Mods` para pacotes `.pmp` importados, `%AppData%\XivCharViewer\CustomizePlus\templates` para templates Customize+, `%AppData%\XivCharViewer\settings.json` para preferências e `Imagens\XivCharViewer` para fotos salvas rapidamente).
+> Este repositório **não contém nem distribui** nenhum asset, modelo 3D, textura, animação ou dado proprietário da Square Enix. O aplicativo apenas lê os arquivos `.sqpack` e presets `.dat` da instalação local de *Final Fantasy XIV* que o próprio usuário já possui no PC, sem escrever ou modificar nada na pasta do jogo. Arquivos gerados pelo usuário ficam exclusivamente em pastas locais do usuário (`%AppData%\XivCharViewer\Poses` para poses, `%AppData%\XivCharViewer\Mods` para pacotes `.pmp` importados, `%AppData%\XivCharViewer\CustomizePlus\templates` para templates Customize+, `%AppData%\XivCharViewer\StudioPresets` para presets do Estúdio GPose, `%AppData%\XivCharViewer\settings.json` para preferências e `Imagens\XivCharViewer` para fotos salvas rapidamente).
 
 ---
 
@@ -82,7 +82,13 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 - **Integração Brio Poses (cartão retrátil liga/desliga):** detecta bibliotecas locais de poses do Brio/Anamnesis, importa arquivos **`.pose` (v1–v3)** e **CMTool legado (`.cmp`)** em *Model Space* com escopos **Pose Completa / Só Corpo / Só Expressão** e filtros de **Rotação / Posição / Escala**, além de exportar poses **Brio v3 `.pose`** compatíveis diretamente com o GPose do jogo.
 - **Integração Customize+ & Editor de Ossos (cartão retrátil liga/desliga):** detecta automaticamente **Perfis** (mesclando templates ativos) e **Templates (`.json` v4–v7)** do Customize+ no PC, importa/exporta strings **Base64 GZip v7**, e oferece um **Editor de Corpo & Ossos** em tempo real (`Escala XYZ`, `Posição XYZ`, `Rotação XYZ`, propagação de filhos, `Espelhar L⇄R` e salvar `.json`).
 
-### Estúdio de Captura de Fotos (Screenshot & Recorte)
+### Estúdio GPose Pro & Captura de Fotos (Screenshot & Recorte)
+- **Aba dedicada `Estúdio` (`Tecla 5`) com Presets (`.json`):**
+  - **Olhar GPose (*Look-At* — Câmera & Mouse):** acompanha suavemente o centro real da câmera ou o cursor do mouse com **Só Olhos** ou **Olhos + Cabeça**, atalho rápido na barra superior e **tecla `F`** para congelar/descongelar a direção do olhar.
+  - **Câmera Cinematográfica & Profundidade de Campo (DoF / Bokeh):** controle de **FOV** (`15°–70°`, presets *Retrato / Padrão / Ampla*), **Inclinação (Roll)** (`-45°..+45°`) e **DoF** com **Autofoco** ou foco manual.
+  - **3 Luzes GPose Posicionáveis:** 3 luzes *Pontuais (Omni)* ou *Direcionais* independentes com cor RGB + atalhos de temperatura, botão **Posicionar na Câmera**, luz ambiente, marcadores 3D opcionais (ocultos na foto) e **6 climas prontos** (*Automático, Retrato Suave, Dramático, Rim Neon, Pôr do Sol Dourado, Luar Frio*).
+  - **Filtros de Cor, Bloom & Vinheta:** **8 filtros prontos** (*Natural, Cinematográfico, Quente/Dourado, Frio/Ishgard, Pastel/Elpis, Vívido, Noir P&B, Sépia*), controles manuais de Exposição/Brilho/Contraste/Saturação, **Bloom / Glow** e **Vinheta** suave.
+  - **Fundo com Imagem Personalizada:** carregue qualquer **PNG / JPG / WebP** atrás do personagem com **Preencher / Ajustar**, **Desfoque (Blur)**, **Brilho** e opção de manter o chão do estúdio.
 - Captura limpa da cena 3D **sem HUD**, com opção de resolução nativa (**1×**) ou **2× (supersampling)** para máxima nitidez, acessível pelo botão de foto ou pela tecla `F12`.
 - **Somente personagem (fundo transparente):** aplica **Auto-Crop automático** no canal alfa, removendo todo o espaço transparente vazio ao redor da personagem e preservando apenas uma margem segura antes de salvar o PNG.
 - **Com fundo / Skybox:** abre o modal interativo **Prévia & Recorte do Canvas** antes da exportação, com:

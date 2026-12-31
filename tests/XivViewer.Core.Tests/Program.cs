@@ -1133,4 +1133,71 @@ Assert(lieSleepAnim is not null && lieSleepAnim.FacialCues.Any(c => c.ClipName =
        sleepFace is not null && saluteFace is not null,
     "In-Game /cpose loops decode synchronized facial cues (l_pose02 cfxf_sleep, b_pose01 cfxf_salute)");
 
+// 26. Studio GPose Pro Delivery 1: Look-At anatomical math, rear-camera falloff & Studio localization
+var lookOff = StudioLookAtMath.Compute(0.5f, 0.2f, 1.0f, LookAtMode.Off);
+var lookEyes = StudioLookAtMath.Compute(0.4f, 0.1f, 1.0f, LookAtMode.EyesOnly);
+var lookHead = StudioLookAtMath.Compute(0.5f, 0.2f, 1.0f, LookAtMode.EyesAndHead);
+var lookExtreme = StudioLookAtMath.Compute(1.0f, 0.8f, 0.3f, LookAtMode.EyesAndHead);
+var lookBehind = StudioLookAtMath.Compute(0.0f, 0.0f, -1.0f, LookAtMode.EyesAndHead);
+Assert(lookOff.VisibilityWeight == 0f &&
+       lookEyes.HeadYawRad == 0f && lookEyes.NeckYawRad == 0f && lookEyes.EyeYawRad > 0.2f &&
+       lookHead.NeckYawRad > 0.05f && lookHead.HeadYawRad > 0.15f && lookHead.EyeYawRad > 0.05f &&
+       MathF.Abs(lookExtreme.HeadYawRad) <= (38.5f * MathF.PI / 180f) &&
+       MathF.Abs(lookExtreme.EyeYawRad) <= (24.5f * MathF.PI / 180f) &&
+       lookBehind.VisibilityWeight == 0f && lookBehind.HeadYawRad == 0f,
+    "StudioLookAtMath enforces anatomical eye/head/neck limits and fades cleanly behind character");
+
+L.SetLanguage("pt-BR");
+bool ptStudio = L.T("tab.studio.title") == "ESTÚDIO GPOSE PRO" && L.T("cam.lookat") == "Olhar";
+L.SetLanguage("en");
+bool enStudio = L.T("tab.studio.title") == "GPOSE PRO STUDIO" && L.T("cam.lookat") == "Look-At";
+L.SetLanguage("ja");
+bool jaStudio = L.T("tab.studio.title") == "GPose スタジオ" && L.T("cam.lookat") == "目線";
+L.SetLanguage("pt-BR");
+Assert(ptStudio && enStudio && jaStudio, "Studio GPose Pro tab & Look-At strings localized cleanly across pt-BR, en, and ja");
+
+// 27. Studio GPose Pro Delivery 2: Orbital Light Math, Mood & Filter Presets, and JSON Preset Persistence
+var (lx, ly, lz) = StudioLightMath.OrbitalToCartesian(45f, 1.80f, 2.0f);
+var (azBack, hBack, dBack) = StudioLightMath.CartesianToOrbital(lx, ly, lz);
+Assert(MathF.Abs(azBack - 45f) < 0.05f && MathF.Abs(hBack - 1.80f) < 0.001f && MathF.Abs(dBack - 2.0f) < 0.001f,
+    $"StudioLightMath orbital <-> cartesian round-trips accurately ({azBack:F1}°, h={hBack:F2}m, d={dBack:F2}m)");
+
+var (pr, pg, pb) = StudioLightMath.ParseHexRgb("#2EE8FF");
+string hexBack = StudioLightMath.ToHexRgb(pr, pg, pb);
+Assert(hexBack == "#2EE8FF", $"StudioLightMath hex RGB round-trips accurately ({hexBack})");
+
+var testPreset = new StudioGposePreset { Name = "Neon Portrait Test", SkyboxMode = 6, LookAtMode = LookAtMode.EyesAndHead, LookAtTarget = LookAtTarget.MouseCursor };
+testPreset.Camera.Fov = 24f;
+testPreset.Camera.RollDegrees = -8f;
+testPreset.Camera.DofEnabled = true;
+StudioLightingPresets.ApplyPreset(testPreset.Lighting, "rim_neon");
+StudioPostPresets.ApplyPreset(testPreset.PostProcess, "cinematic");
+
+string tmpStudioDir = Path.Combine(Path.GetTempPath(), $"XivStudioPreset_{Guid.NewGuid():N}");
+try
+{
+    string savedFile = StudioPresetService.SavePreset(testPreset, tmpStudioDir);
+    var listed = StudioPresetService.ListPresets(tmpStudioDir);
+    var loaded = StudioPresetService.LoadPresetFile(savedFile);
+    Assert(listed.Count == 1 && listed[0].Name == "Neon Portrait Test" &&
+           loaded is not null && loaded.SkyboxMode == 6 && loaded.LookAtMode == LookAtMode.EyesAndHead &&
+           loaded.LookAtTarget == LookAtTarget.MouseCursor &&
+           MathF.Abs(loaded.Camera.Fov - 24f) < 0.01f && MathF.Abs(loaded.Camera.RollDegrees - (-8f)) < 0.01f &&
+           loaded.Camera.DofEnabled &&
+           loaded.Lighting.UseCustomLights && loaded.Lighting.Lights.Length == 3 && loaded.Lighting.Lights[1].ColorHex == "#2EE8FF" &&
+           loaded.PostProcess.FilterPreset == "cinematic" && loaded.PostProcess.BloomEnabled && loaded.PostProcess.Vignette > 0.3f,
+        "StudioPresetService saves, lists, and reloads complete GPose Studio presets (.json) cleanly");
+}
+finally
+{
+    if (Directory.Exists(tmpStudioDir)) Directory.Delete(tmpStudioDir, recursive: true);
+}
+
+L.SetLanguage("en");
+bool enLights = L.T("studio.sec.lights") == "GPose Lighting (3 Lights)" && L.T("studio.post.preset.noir") == "Noir (B&W)";
+L.SetLanguage("ja");
+bool jaLights = L.T("studio.sec.lights") == "GPose ライティング（3灯）" && L.T("studio.post.preset.sepia") == "セピア";
+L.SetLanguage("pt-BR");
+Assert(enLights && jaLights, "Studio GPose Pro Delivery 2 lighting & filter keys localized cleanly across pt-BR, en, and ja");
+
 Console.WriteLine($"\nALL {passed} CHECKS PASSED!");

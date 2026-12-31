@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading 'v' (e.g. 0.9.0)"
+        description: "Release version without leading 'v' (e.g. 0.10.0)"
         required: true
-        default: "0.9.0"
+        default: "0.10.0"
 
 permissions:
   contents: write
@@ -122,16 +122,13 @@ jobs:
             *(Versão pronta para executar — não precisa instalar Godot nem .NET SDK.)*
 
             ### What's Changed / Novidades nesta versão
-            - **Weapons, Accessories & Fashion Accessories:**
-              - Equip Main Hand, Off Hand / Shield (including dual-wield / paired sub-models), Earrings, Necklace, Bracelets, Right/Left Rings, and Dawntrail **Fashion Accessories** (wings, parasols, backpacks, lanterns) directly from game data.
-              - Authentic per-race `.atch` weapon sheathing with **smooth FK hand-off** during per-job draw/sheathe animations (`cbbp_a_activ` / `cbbp_a_deact`), **animated weapon skeletons** (Grimoire pages, Bows, AST Globes, Reaper Scythes, Sage Nouliths, Pictomancer Brushes via `weapon.pap`), and drawn **AVFX weapon glow auras** that automatically turn off when sheathed.
-            - **Combat Skills, Emote VFX & Emote Props:**
-              - Added **611 weapon-filtered Combat Skills** (separated cleanly from *All Categories* in the Animations dropdown) with per-job *Victory Pose* / *Battle Stance* support and automatic weapon hiding during unarmed emotes.
-              - Real FFXIV `.atex` textured spell/skill/emote VFX + decoded 3D `.avfx` `Modl` geometry + bone-bound **luminous orb & starburst flares** (`BPID`) on *Divine Arm*, *Divine Disk*, and *Divine Tiara*.
-              - **53+ Emote Props** via TMB `C198` (e.g. *Devour Taco*, *Eat Pizza*, *Bouquet*, *Gridanian Gulp*, *Drink Tea*, *Read*, *Tomestone*) with animated hand-bone offsets (`n_buki_r`/`n_buki_l`), per-race `.atch` scaling, and multi-bone prop skeletons.
-            - **In-Game Default Idle, Sit, Lie & `/cpose` + Timed Facial Expressions:**
-              - Toggle between **Creator Rest Pose (A-Pose)** and **In-Game Default Idle** (Weapon Drawn battle idle + `/cpose`, or Weapon Sheathed **Stand / Sit Chair / Sit Ground / Lie Down** + all official `/cpose` variants) with direct **pose-to-pose skeleton crossfading** and synchronized facial animations.
-              - Two-stage `*_start` → `*_loop` emote playback (e.g. `/bouquet` kneeling intro, `/devourtaco`, `/gridaniangulp`, dances), timed TMB `C010` facial cues (with natural single-cycle biting/chewing), **slash command search** (`/vpose`, `/devourtaco`, `/divinetiara`), and **authentic darkened eyebrows & charcoal eyelashes** matching FFXIV `_etc_a.mtrl`.
+            - **GPose Pro Studio Tab (`Estúdio` — Tab 5 / Key `5`):**
+              - **GPose Look-At (Camera & Mouse Tracking):** Smoothly track either the rendered **Camera Lens (Screen Center)** or live **Mouse Cursor** with **Eyes Only** or **Eyes + Head** (anatomical neck/head/eye weight split and rear-camera attenuation), plus a quick **`Look-At`** toolbar pill and **`F` keyboard shortcut** to freeze/unfreeze the current gaze direction.
+              - **Cinematic Camera & Depth of Field (DoF / Bokeh):** Adjustable **Lens FOV** (`15°–70°`) with 1-click *Portrait (24°)*, *Standard (36°)*, and *Wide (55°)* presets, **Camera Roll / Dutch Angle** (`-45°..+45°`), and **Depth of Field** with automatic distance-tracking **Auto-Focus** or manual focal distance, transition, and bokeh strength.
+              - **3 Positionable GPose Lights:** Switch between Automatic Skybox lighting and **3 independent custom GPose lights** (*Point / Omni* or *Directional*) with individual toggle, shadows, RGB color picker + 5 temperature swatches (*Neutral, Warm, Cool, Neon Pink, Cyan*), **Place at Camera** (just like in-game `/gpose`), intensity/range/angle/height/distance sliders, ambient light multiplier, optional **3D light markers** (auto-hidden on photo capture), and **6 one-click lighting moods** (*Automatic, Soft Portrait, Dramatic / Chiaroscuro, Neon Rim, Golden Sunset, Cool Moonlight*).
+              - **Color Filters, Bloom & Vignette:** **8 one-click color grading filters** (*Natural, Cinematic, Warm / Golden, Cool / Ishgard, Pastel / Elpis, Vivid, Noir B&W, Sepia*) powered by native 1D tonemapper LUTs (preserved even in transparent cutouts), manual **Exposure** (synced with top bar), **Brightness, Contrast, Saturation**, **Bloom / Glow** (intensity & threshold enhancing relic weapons and VFX), and smooth **Vignette** (auto-hidden on transparent PNGs).
+              - **Custom Backdrop Image:** Load any local **PNG / JPG / WebP** screenshot behind the character with **Cover / Contain** fit, **Gaussian Blur**, **Brightness**, optional studio floor toggle, and seamless **1× / 2×** and transparent photo capture integration.
+              - **Studio Presets (`.json`):** Save, load, and delete complete GPose Studio setups in `%AppData%\XivCharViewer\StudioPresets`.
 
             ### Quick Start / Como usar
             1. Download `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` and extract it to any folder.
