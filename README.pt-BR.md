@@ -20,7 +20,7 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 
 > **Aviso Legal e Modo Somente Leitura**
 >
-> Este repositório **não contém nem distribui** nenhum asset, modelo 3D, textura, animação ou dado proprietário da Square Enix. O aplicativo apenas lê os arquivos `.sqpack` e presets `.dat` da instalação local de *Final Fantasy XIV* que o próprio usuário já possui no PC, sem escrever ou modificar nada na pasta do jogo. Arquivos gerados pelo usuário ficam exclusivamente em pastas locais do usuário (`%AppData%\XivCharViewer\Poses` para poses, `%AppData%\XivCharViewer\Mods` para pacotes `.pmp` importados, `%AppData%\XivCharViewer\CustomizePlus\templates` para templates Customize+, `%AppData%\XivCharViewer\StudioPresets` para presets do Estúdio GPose, `%AppData%\XivCharViewer\settings.json` para preferências e `Imagens\XivCharViewer` para fotos salvas rapidamente).
+> Este repositório **não contém nem distribui** nenhum asset, modelo 3D, textura, animação ou dado proprietário da Square Enix. O aplicativo apenas lê os arquivos `.sqpack` e presets `.dat` da instalação local de *Final Fantasy XIV* que o próprio usuário já possui no PC, sem escrever ou modificar nada na pasta do jogo. Arquivos gerados pelo usuário ficam exclusivamente em pastas locais do usuário (`%AppData%\XivCharViewer\Poses` para poses, `%AppData%\XivCharViewer\Mods` para pacotes `.pmp` importados, `%AppData%\XivCharViewer\CustomizePlus\templates` para templates Customize+, `%AppData%\XivCharViewer\StudioPresets` para presets do Estúdio GPose, `%AppData%\XivCharViewer\Wardrobe` para looks do Armário, `%AppData%\XivCharViewer\settings.json` para preferências e `Imagens\XivCharViewer` para fotos salvas rapidamente).
 
 ---
 
@@ -53,8 +53,13 @@ Aplicativo desktop em **C# (.NET 10) + Godot 4.7 (.NET / Forward+) + Lumina** pa
 - Decodificador completo de `hkaSplineCompressedAnimation` para **mais de 260 emotes oficiais** (em 6 categorias retráteis, com busca por nome ou **comando `/`** como `/vpose`, `/devourtaco`, `/bouquet`) com introdução em duas etapas (`*_start` → `*_loop`), **611 Habilidades de Combate filtradas pela arma equipada** (em categoria separada), retargeting de altura entre raças e curvatura/balanço natural da cauda (`resident/idle.pap`).
 - **Props de Emotes e VFX Reais (`.avfx` / `.atex`):** decodifica mais de 53 props via TMB `C198` (*Devour Taco*, *Eat Pizza*, *Bouquet*, *Gridanian Gulp*, *Drink Tea*, *Read*, *Tomestone*) com posição animada na mão e escala racial `.atch`, além de VFX com texturas `.atex`, geometria 3D `Modl` e pontos luminosos ancorados em ossos (*Divine Arm*, *Divine Disk*, *Divine Tiara*).
 - **Postura Padrão do Jogo e `/cpose`:** alterna entre **Pose do Criador (A-Pose)** e **Pose Padrão do Jogo** (Idle de combate com arma na mão + `/cpose`, ou arma guardada **Em Pé / Sentar na Cadeira / Sentar no Chão / Deitar** + todas as variantes oficiais de `/cpose`) com *crossfade* direto entre poses e expressões faciais sincronizadas.
+- **Móveis de Estúdio para Poses de Sentar e Deitar:** 7 móveis PBR procedurais (*Banqueta de Estúdio*, *Banco Clássico*, *Poltrona de Veludo*, *Cubo Editorial*, *Divã de Estúdio*, *Cama Eorzeana* e *Almofada de Chão*) que aparecem automaticamente em **Sentar (Cadeira)**, **Sentar (Chão)** e **Deitar**, já ancorados na posição final da animação (sem deslizar nem clipar durante a transição), somem automaticamente durante emotes e oferecem ajuste de altura/profundidade, 6 cores de tecido e opção para fotos transparentes.
 - **Animações faciais cronometradas (`C010`):** sincroniza automaticamente múltiplos eventos faciais ao longo do emote com transições suaves, seletor com **29 expressões faciais** (`/smile`, `/wink`, `/angry`, `/sad`, etc.) e piscar automático dos olhos (`cfxb_blink1`).
-- **Editor manual de poses:** ajuste de rotação por osso (X/Y/Z) sobre a pose base ou emotes pausados, com salvar e carregar poses em JSON.
+- **Editor manual de poses Pro (Gizmo 3D, Desfazer/Refazer e Espelhamento):** ajuste rotações X/Y/Z por sliders ou diretamente na cena 3D com o **Gizmo 3D de Ossos** (clique nas articulações e arraste os anéis X/Y/Z, oculto automaticamente em fotos e exportações), histórico de **50 níveis (`Ctrl+Z` / `Ctrl+Y`)**, **Espelhar Osso e Espelhar Pose Completa L⇄R** em 1 clique e salvar/carregar JSON.
+
+### Armário de Looks (Botão Rápido `Armário` na Barra Superior)
+- Salve snapshots completos da personagem (**Aparência + Glamour/Armas/Facewear + Pose/Móvel + Estúdio GPose**) em `%AppData%\XivCharViewer\Wardrobe` com captura automática de miniatura em estúdio.
+- Grade visual com busca, atualização, duplicação, exclusão e **carregamento seletivo por camada** (*Aparência*, *Roupas*, *Pose* e *Estúdio*).
 
 ### Renderização PBR, 10 Skyboxes e Interface *Aether & Gold*
 - **Shaders dedicados em Godot Forward+:**
@@ -144,7 +149,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Tema Aether & Gold, painéis, seletores e modal de recorte
 │       └── Shaders/                 # Shaders PBR (pele, cabelo 1/2-sided, sobrancelhas, olhos, gear, skybox)
 └── tests/
-    └── XivViewer.Core.Tests/        # Suíte de validação (152 testes sobre dados reais do jogo)
+    └── XivViewer.Core.Tests/        # Suíte de validação (166 testes sobre dados reais do jogo)
 ```
 
 ---
@@ -177,13 +182,13 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. (Opcional) Gerar o pacote .zip pronto para Windows x64 localmente
-.\scripts\build-release.ps1 -Version "0.9.0"
+.\scripts\build-release.ps1 -Version "0.12.0"
 ```
 
 Para executar a aplicação pelo editor, abra `src/XivViewer.Godot/project.godot` no **Godot 4.7 (.NET)** e pressione **F5**.
 
 ### Controles e Atalhos
-- **Mouse / Teclado:** botão esquerdo + arrastar (orbitar), direito/meio + arrastar (pan), roda do mouse (zoom), teclas `1`–`4` (abas), `F12` (foto rápida), `Esc` (fechar modais).
+- **Mouse / Teclado:** botão esquerdo + arrastar (orbitar), direito/meio + arrastar (pan), roda do mouse (zoom), teclas `1`–`6` (abas), `F` (congelar/descongelar Olhar), `Ctrl+Z` / `Ctrl+Y` (Desfazer/Refazer pose), `Tab` (ocultar painel), `F11` (tela cheia), `F12` (foto rápida), `Esc` (fechar modais).
 - **Controle Xbox Series:** `D-Pad` (navegar na interface), `A` (selecionar/confirmar), `B` (voltar/fechar), `LB`/`RB` (trocar abas), `RS` (orbitar câmera), `LS` (mover câmera), `LT`/`RT` (zoom), `Y` (foto rápida), `X` (alternar Corpo/Rosto), `View` (ocultar HUD), `Menu` (tela cheia).
 - **Tela de Toque:** 1 dedo (orbitar), pinça com 2 dedos (zoom), arrastar com 2 dedos (pan).
 

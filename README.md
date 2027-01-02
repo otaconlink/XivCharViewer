@@ -20,7 +20,7 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
 
 > **Legal Notice & Read-Only Mode**
 >
-> This repository **does not contain or distribute** any proprietary 3D models, textures, animations, or assets belonging to Square Enix. The application only reads `.sqpack` files and character `.dat` presets from a local *Final Fantasy XIV* installation that the user already owns, and never writes to or modifies the game folder. User-created files are stored exclusively in user directories (`%AppData%\XivCharViewer\Poses` for saved poses, `%AppData%\XivCharViewer\Mods` for imported `.pmp` mods, `%AppData%\XivCharViewer\CustomizePlus\templates` for saved Customize+ templates, `%AppData%\XivCharViewer\StudioPresets` for GPose Studio presets, `%AppData%\XivCharViewer\settings.json` for preferences, and `Pictures\XivCharViewer` for quick-saved photos).
+> This repository **does not contain or distribute** any proprietary 3D models, textures, animations, or assets belonging to Square Enix. The application only reads `.sqpack` files and character `.dat` presets from a local *Final Fantasy XIV* installation that the user already owns, and never writes to or modifies the game folder. User-created files are stored exclusively in user directories (`%AppData%\XivCharViewer\Poses` for saved poses, `%AppData%\XivCharViewer\Mods` for imported `.pmp` mods, `%AppData%\XivCharViewer\CustomizePlus\templates` for saved Customize+ templates, `%AppData%\XivCharViewer\StudioPresets` for GPose Studio presets, `%AppData%\XivCharViewer\Wardrobe` for saved Looks Wardrobe snapshots, `%AppData%\XivCharViewer\settings.json` for preferences, and `Pictures\XivCharViewer` for quick-saved photos).
 
 ---
 
@@ -53,8 +53,13 @@ A desktop 3D character creator, preset importer, glamour viewer, emote/pose edit
 - Full `hkaSplineCompressedAnimation` decoder supporting **260+ official emotes** (grouped into 6 collapsible categories, searchable by name or **slash command** such as `/vpose`, `/devourtaco`, `/bouquet`) with two-stage `*_start` → `*_loop` intros, **611 weapon-filtered Combat Skills** (separate dropdown category), automatic racial height retargeting, and authentic racial idle tail curves (`resident/idle.pap`).
 - **Emote Props & Real `.avfx` / `.atex` VFX:** decodes 53+ TMB `C198` emote props (*Devour Taco*, *Eat Pizza*, *Bouquet*, *Gridanian Gulp*, *Drink Tea*, *Read*, *Tomestone*) with animated hand offsets and per-race `.atch` scaling, plus real `.atex` skill/emote VFX, 3D AVFX `Modl` geometry, and bone-bound luminous orb flares (*Divine Arm*, *Divine Disk*, *Divine Tiara*).
 - **In-Game Default Posture & `/cpose`:** toggle between **Creator Rest Pose (A-Pose)** and **In-Game Default Idle** (Weapon Drawn battle idle + `/cpose`, or Weapon Sheathed **Stand / Sit Chair / Sit Ground / Lie Down** + all official `/cpose` variants) with direct pose-to-pose skeleton crossfading and synchronized facial expressions.
+- **Studio Furniture Props for Sit & Lie Poses:** 7 built-in procedural PBR props (*Studio Stool*, *Classic Bench*, *Velvet Armchair*, *Photo Cube*, *Studio Daybed*, *Eorzean Bed*, *Floor Cushion*) that auto-show for **Sit (Chair)**, **Sit (Ground)**, and **Lie Down** stances, anchor immediately to the settled end-of-animation pose with zero clipping or sliding during sit/lie transitions, hide automatically during custom emotes, and offer height/depth offsets, 6 fabric colors, and a transparent-capture toggle.
 - **Timed additive facial animation:** evaluates timed TMB `C010` facial cues with smooth crossfading, includes **29 selectable facial expressions** (`/smile`, `/wink`, `/angry`, `/sad`, etc.), and automatic eye blinking (`cfxb_blink1`).
-- **Manual bone pose editor:** adjust X/Y/Z bone rotations over the base pose or paused emotes, with JSON save/load support.
+- **Pro manual bone pose editor (3D Gizmo, Undo/Redo & Mirroring):** adjust X/Y/Z bone rotations over the base pose or paused emotes via sliders or the **interactive 3D Bone Gizmo** (click joints directly on the viewport and drag color-coded X/Y/Z rotation rings, auto-hidden on capture), with **50-step Undo/Redo (`Ctrl+Z` / `Ctrl+Y`)**, **1-click single-bone & full-pose L⇄R mirroring**, and JSON save/load support.
+
+### Looks Wardrobe (`Wardrobe` Top-Bar Modal)
+- Save complete character snapshots (**Appearance + Glamour/Weapons/Facewear + Pose/Furniture + GPose Studio lighting/camera/backdrop**) into `%AppData%\XivCharViewer\Wardrobe` with auto-captured studio thumbnails.
+- Browse, search, update, duplicate, or delete saved looks from a visual thumbnail grid, and load either everything at once or only selected layers via **granular Load Scope checkboxes** (*Appearance*, *Equipment*, *Pose*, *Studio*).
 
 ### PBR Rendering, 10 Skyboxes & *Aether & Gold* UI
 - **Dedicated Godot Forward+ shaders:**
@@ -144,7 +149,7 @@ XivCharViewer/
 │       ├── Scripts/UI/              # Aether & Gold theme, drawers, pickers & crop modal
 │       └── Shaders/                 # PBR shaders (skin, 1/2-sided hair, brows, eyes, gear, skybox)
 └── tests/
-    └── XivViewer.Core.Tests/        # 152-check validation suite against local game data
+    └── XivViewer.Core.Tests/        # 166-check validation suite against local game data
 ```
 
 ---
@@ -177,13 +182,13 @@ dotnet build XivCharViewer.sln
 dotnet run --project tests/XivViewer.Core.Tests/XivViewer.Core.Tests.csproj
 
 # 3. (Optional) Build a standalone Windows x64 release ZIP locally
-.\scripts\build-release.ps1 -Version "0.9.0"
+.\scripts\build-release.ps1 -Version "0.12.0"
 ```
 
 To run from the editor, open `src/XivViewer.Godot/project.godot` in **Godot 4.7 (.NET)** and press **F5**.
 
 ### Controls & Shortcuts
-- **Mouse / Keyboard:** Left-drag to orbit, Right/Middle-drag to pan, Wheel to zoom, `1`–`4` tabs, `F12` quick photo, `Esc` close modals.
+- **Mouse / Keyboard:** Left-drag to orbit, Right/Middle-drag to pan, Wheel to zoom, `1`–`6` tabs, `F` freeze/unfreeze Look-At, `Ctrl+Z` / `Ctrl+Y` pose Undo/Redo, `Tab` toggle panel, `F11` fullscreen, `F12` quick photo, `Esc` close modals.
 - **Xbox Series Controller:** `D-Pad` navigate UI, `A` select / confirm, `B` back / close, `LB`/`RB` switch tabs, `RS` orbit camera, `LS` pan camera, `LT`/`RT` zoom, `Y` quick photo, `X` toggle Body/Face framing, `View` toggle HUD, `Menu` toggle fullscreen.
 - **Touchscreen:** 1-finger drag to orbit, 2-finger pinch to zoom, 2-finger drag to pan.
 
