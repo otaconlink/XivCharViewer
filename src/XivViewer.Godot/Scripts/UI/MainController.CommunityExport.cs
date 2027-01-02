@@ -145,6 +145,8 @@ public partial class MainController
         bool origFloorVis = _floorMesh?.Visible ?? true;
         bool origCustomBgVis = _customBackdropMesh?.Visible ?? false;
         bool origVignetteVis = _vignetteLayer?.Visible ?? false;
+        bool origGizmoVis = _poseGizmo?.Visible ?? false;
+        bool origFurnVis = _furnitureRig?.Visible ?? false;
         bool[] origMarkerVis = _gposeLights.Select(l => l.Marker.Visible).ToArray();
         var origBgMode = _studioEnv.BackgroundMode;
         var origBgColor = _studioEnv.BackgroundColor;
@@ -162,8 +164,10 @@ public partial class MainController
             // Disable Look-At during turnaround so Side & Back views show clean neutral profile/head posture
             _poseController.SetLookAtMode(LookAtMode.Off);
 
-            // Hide scene background/markers so all 4 views composite cleanly on the chosen artist sheet background
+            // Hide scene background/markers/gizmo/furniture so all 4 views composite cleanly on the artist reference sheet
             foreach (var rig in _gposeLights) rig.Marker.Visible = false;
+            if (_poseGizmo is not null) _poseGizmo.Visible = false;
+            if (_furnitureRig is not null) _furnitureRig.SetCaptureHidden(true);
             _subContainer.Stretch = false;
             _subViewport.TransparentBg = true;
             _studioEnv.BackgroundMode = global::Godot.Environment.BGMode.ClearColor;
@@ -255,6 +259,12 @@ public partial class MainController
             if (_floorMesh is not null) _floorMesh.Visible = origFloorVis;
             if (_customBackdropMesh is not null) _customBackdropMesh.Visible = origCustomBgVis;
             if (_vignetteLayer is not null) _vignetteLayer.Visible = origVignetteVis;
+            if (_poseGizmo is not null) _poseGizmo.Visible = origGizmoVis;
+            if (_furnitureRig is not null)
+            {
+                _furnitureRig.SetCaptureHidden(false);
+                _furnitureRig.Visible = origFurnVis;
+            }
             for (int i = 0; i < Math.Min(origMarkerVis.Length, _gposeLights.Length); i++)
                 _gposeLights[i].Marker.Visible = origMarkerVis[i];
             _subViewport.Size = origSize;
@@ -299,6 +309,8 @@ public partial class MainController
         bool origFloorVis = _floorMesh?.Visible ?? true;
         bool origCustomBgVis = _customBackdropMesh?.Visible ?? false;
         bool origVignetteVis = _vignetteLayer?.Visible ?? false;
+        bool origGizmoVis = _poseGizmo?.Visible ?? false;
+        bool origFurnVis = _furnitureRig?.Visible ?? false;
         bool[] origMarkerVis = _gposeLights.Select(l => l.Marker.Visible).ToArray();
         var origBgMode = _studioEnv.BackgroundMode;
         var origBgColor = _studioEnv.BackgroundColor;
@@ -308,8 +320,9 @@ public partial class MainController
 
         try
         {
-            // Hide 3D light markers during recording
+            // Hide 3D light markers and bone gizmo during recording
             foreach (var rig in _gposeLights) rig.Marker.Visible = false;
+            if (_poseGizmo is not null) _poseGizmo.Visible = false;
 
             _subContainer.Stretch = false;
             _subViewport.Size = new Vector2I(targetW, targetH);
@@ -323,6 +336,8 @@ public partial class MainController
                 if (_floorMesh is not null) _floorMesh.Visible = false;
                 if (_customBackdropMesh is not null) _customBackdropMesh.Visible = false;
                 if (_vignetteLayer is not null) _vignetteLayer.Visible = false;
+                if (_furnitureRig is not null && !(_poseEmotePanel?.FurnitureSettings.IncludeInTransparentPhotos ?? false))
+                    _furnitureRig.SetCaptureHidden(true);
             }
 
             // Center framing cleanly so character sits dead-center in the exported turntable/clip
@@ -476,6 +491,12 @@ public partial class MainController
             if (_floorMesh is not null) _floorMesh.Visible = origFloorVis;
             if (_customBackdropMesh is not null) _customBackdropMesh.Visible = origCustomBgVis;
             if (_vignetteLayer is not null) _vignetteLayer.Visible = origVignetteVis;
+            if (_poseGizmo is not null) _poseGizmo.Visible = origGizmoVis;
+            if (_furnitureRig is not null)
+            {
+                _furnitureRig.SetCaptureHidden(false);
+                _furnitureRig.Visible = origFurnVis;
+            }
             for (int i = 0; i < Math.Min(origMarkerVis.Length, _gposeLights.Length); i++)
                 _gposeLights[i].Marker.Visible = origMarkerVis[i];
             _subViewport.Size = origSize;

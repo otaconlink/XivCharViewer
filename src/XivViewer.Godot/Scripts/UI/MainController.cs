@@ -35,6 +35,7 @@ public partial class MainController : Control
 	private float _studioExposure = 0.92f;
 	private string? _loadedGameDir;
 	private XivSkeleton? _lastSkeleton;
+	private Skeleton3D? _lastSkeleton3D;
 	private int _lastRaceCode;
 
 	// UI Controls
@@ -73,6 +74,7 @@ public partial class MainController : Control
 	private Button _captureQuickBtn = null!;
 	private PhotoCropDialog _photoCropDialog = null!;
 	private CommunityPreviewDialog _communityPreviewDialog = null!;
+	private WardrobeDrawerDialog _wardrobeDialog = null!;
 	private FileDialog _savePhotoDialog = null!;
 	private Image? _pendingSaveImage;
 	private bool _pendingSaveTransparent;
@@ -157,6 +159,9 @@ public partial class MainController : Control
 	private OrbitalCamera _camera = null!;
 	private Node3D _characterRoot = null!;
 	private PoseController _poseController = null!;
+	private StudioFurnitureRig _furnitureRig = null!;
+	private PoseGizmo3D _poseGizmo = null!;
+	private float _lastHeightScale = 1.0f;
 	private global::Godot.Environment _studioEnv = null!;
 	private ShaderMaterial? _backdropMat;
 	private MeshInstance3D? _backdropDome;
@@ -220,13 +225,16 @@ public partial class MainController : Control
 	{
 		if (_camera is not null)
 		{
-			bool modalOpen = _photoCropDialog is { Visible: true } || _communityPreviewDialog is { Visible: true };
+			bool modalOpen = _photoCropDialog is { Visible: true }
+			              || _communityPreviewDialog is { Visible: true }
+			              || _wardrobeDialog is { Visible: true };
 			_camera.EnableGamepadCamera = !modalOpen;
 			// Dedicated analog sticks: Left Stick pans/moves framing even while Inspector is open!
 			_camera.AllowLeftStickPan = !modalOpen;
 		}
 
 		ProcessDpadAutoRepeat(delta);
+		UpdateLiveFurnitureAlignment();
 	}
 
 	private void ProcessDpadAutoRepeat(double delta)
@@ -569,6 +577,19 @@ public partial class MainController : Control
 			SelectTab(5);
 			GetViewport().SetInputAsHandled();
 		}
+		else if (!typing && key.CtrlPressed && key.Keycode == Key.Z)
+		{
+			if (key.ShiftPressed)
+				TriggerPoseRedoShortcut();
+			else
+				TriggerPoseUndoShortcut();
+			GetViewport().SetInputAsHandled();
+		}
+		else if (!typing && key.CtrlPressed && key.Keycode == Key.Y)
+		{
+			TriggerPoseRedoShortcut();
+			GetViewport().SetInputAsHandled();
+		}
 		else if (!typing && key.Keycode == Key.F)
 		{
 			ToggleLookAtFreezeShortcut();
@@ -581,7 +602,12 @@ public partial class MainController : Control
 		}
 		else if (key.Keycode == Key.Escape)
 		{
-			if (_communityPreviewDialog is { Visible: true })
+			if (_wardrobeDialog is { Visible: true })
+			{
+				_wardrobeDialog.Visible = false;
+				GetViewport().SetInputAsHandled();
+			}
+			else if (_communityPreviewDialog is { Visible: true })
 			{
 				_communityPreviewDialog.Visible = false;
 				GetViewport().SetInputAsHandled();
@@ -614,7 +640,12 @@ public partial class MainController : Control
 			MouseFilter = MouseFilterEnum.Stop
 		};
 		_subContainer.SetAnchorsPreset(LayoutPreset.FullRect);
-		_subContainer.GuiInput += ev => _camera?.HandleViewportInput(ev);
+		_subContainer.GuiInput += ev =>
+		{
+			if (_poseGizmo is not null && _poseGizmo.HandleViewportInput(ev, _camera, _subContainer, _subViewport))
+				return;
+			_camera?.HandleViewportInput(ev);
+		};
 		AddChild(_subContainer);
 
 		_subViewport = new SubViewport
@@ -724,6 +755,12 @@ public partial class MainController : Control
 		XivTheme.StylePillActionButton(_lookAtQuickBtn, highlighted: _poseController?.LookAtMode != LookAtMode.Off);
 		_lookAtQuickBtn.Pressed += CycleQuickLookAt;
 		topBarRow.AddChild(_lookAtQuickBtn);
+
+		var wardrobeBtn = new Button { Text = L.T("cam.wardrobe"), TooltipText = L.T("cam.wardrobe.tip"), FocusMode = FocusModeEnum.Click };
+		wardrobeBtn.AddThemeFontSizeOverride("font_size", 11);
+		XivTheme.StylePillActionButton(wardrobeBtn);
+		wardrobeBtn.Pressed += () => _wardrobeDialog?.OpenAndRefresh();
+		topBarRow.AddChild(wardrobeBtn);
 
 		var lightLbl = new Label { Text = L.T("cam.light"), Modulate = XivTheme.TextMuted };
 		lightLbl.AddThemeFontSizeOverride("font_size", 11);
@@ -1149,6 +1186,15 @@ public partial class MainController : Control
 		_communityPreviewDialog.StatusMessage += msg => _statusLabel.Text = msg;
 		_hudRoot.AddChild(_communityPreviewDialog);
 
+		// Looks Wardrobe Modal (saved full looks with captured thumbnails)
+		_wardrobeDialog = new WardrobeDrawerDialog();
+		_wardrobeDialog.SaveNewLookRequested += name => _ = SaveCurrentLookToWardrobeAsync(name, overwritePath: null);
+		_wardrobeDialog.UpdateLookRequested += (path, name) => _ = SaveCurrentLookToWardrobeAsync(name, overwritePath: path);
+		_wardrobeDialog.LoadLookRequested += OnLoadLookFromWardrobe;
+		_wardrobeDialog.DuplicateLookRequested += OnDuplicateWardrobeLook;
+		_wardrobeDialog.DeleteLookRequested += OnDeleteWardrobeLook;
+		_hudRoot.AddChild(_wardrobeDialog);
+
 		// Save Photo PNG file dialog
 		_savePhotoDialog = new FileDialog
 		{
@@ -1406,15 +1452,18 @@ public partial class MainController : Control
 		bool origFloorVis = _floorMesh?.Visible ?? true;
 		bool origCustomBgVis = _customBackdropMesh?.Visible ?? false;
 		bool origVignetteVis = _vignetteLayer?.Visible ?? false;
+		bool origGizmoVis = _poseGizmo?.Visible ?? false;
+		bool origFurnVis = _furnitureRig?.Visible ?? false;
 		bool[] origMarkerVis = _gposeLights.Select(l => l.Marker.Visible).ToArray();
 		var origBgMode = _studioEnv.BackgroundMode;
 		var origBgColor = _studioEnv.BackgroundColor;
 
 		try
 		{
-			// Never include 3D light gizmo markers in exported photos
+			// Never include 3D light gizmo markers or 3D bone gizmos in exported photos
 			foreach (var rig in _gposeLights)
 				rig.Marker.Visible = false;
+			if (_poseGizmo is not null) _poseGizmo.Visible = false;
 
 			int targetW = Math.Clamp(origSize.X * (doubleResolution ? 2 : 1), 64, 7680);
 			int targetH = Math.Clamp(origSize.Y * (doubleResolution ? 2 : 1), 64, 4320);
@@ -1434,6 +1483,8 @@ public partial class MainController : Control
 				if (_floorMesh is not null) _floorMesh.Visible = false;
 				if (_customBackdropMesh is not null) _customBackdropMesh.Visible = false;
 				if (_vignetteLayer is not null) _vignetteLayer.Visible = false;
+				if (_furnitureRig is not null && !(_poseEmotePanel?.FurnitureSettings.IncludeInTransparentPhotos ?? false))
+					_furnitureRig.SetCaptureHidden(true);
 			}
 
 			// Wait two full render passes so the resized / transparent viewport finishes drawing cleanly
@@ -1460,6 +1511,12 @@ public partial class MainController : Control
 			if (_floorMesh is not null) _floorMesh.Visible = origFloorVis;
 			if (_customBackdropMesh is not null) _customBackdropMesh.Visible = origCustomBgVis;
 			if (_vignetteLayer is not null) _vignetteLayer.Visible = origVignetteVis;
+			if (_poseGizmo is not null) _poseGizmo.Visible = origGizmoVis;
+			if (_furnitureRig is not null)
+			{
+				_furnitureRig.SetCaptureHidden(false);
+				_furnitureRig.Visible = origFurnVis;
+			}
 			for (int i = 0; i < Math.Min(origMarkerVis.Length, _gposeLights.Length); i++)
 				_gposeLights[i].Marker.Visible = origMarkerVis[i];
 			if (doubleResolution)
@@ -2172,6 +2229,9 @@ public partial class MainController : Control
 		_poseEmotePanel.EnsureWeaponDrawnRequested += OnEnsureWeaponDrawnRequested;
 		_poseEmotePanel.WeaponSheathedToggleRequested += OnWeaponSheathedFromPosePanel;
 		_poseEmotePanel.EmotePropsRequested += OnEmotePropsRequested;
+		_poseEmotePanel.FurnitureChanged += OnStudioFurnitureChanged;
+		_poseEmotePanel.GizmoEnabledChanged += enabled => _poseGizmo?.SetGizmoEnabled(enabled);
+		_poseEmotePanel.SelectedBoneChanged += bone => _poseGizmo?.SetSelectedBone(bone);
 		posePad.AddChild(_poseEmotePanel);
 
 		return poseScroll;
@@ -2801,6 +2861,9 @@ public partial class MainController : Control
 		viewport.AddChild(_characterRoot);
 		_assembler = new CharacterAssembler(_characterRoot);
 
+		_furnitureRig = new StudioFurnitureRig();
+		viewport.AddChild(_furnitureRig);
+
 		_poseController = new PoseController { Name = "PoseController" };
 		_poseController.WeaponsVisibilityChanged += visible => _assembler?.SetWeaponsVisible(visible);
 		_poseController.SkillVfxTriggered += (vfx, dur) => _assembler?.PlaySkillVfx(vfx, dur);
@@ -2808,6 +2871,21 @@ public partial class MainController : Control
 		_poseController.SkillVfxCleared += () => _assembler?.ClearSkillVfx();
 		_poseController.AnimationStopped += () => _assembler?.ClearEmoteProps();
 		viewport.AddChild(_poseController);
+
+		_poseGizmo = new PoseGizmo3D();
+		_poseGizmo.BoneSelected += bone => _poseEmotePanel?.SelectBoneFromGizmo(bone);
+		_poseGizmo.DragStarted += () => _poseController?.BeginManualPoseDrag();
+		_poseGizmo.BoneEulerDragged += (bone, euler) =>
+		{
+			_poseController?.SetManualBoneEuler(bone, euler, recordUndo: false);
+			_poseEmotePanel?.RefreshPoseEditorAfterExternalChange();
+		};
+		_poseGizmo.DragEnded += () =>
+		{
+			_poseController?.CommitManualPoseDrag();
+			_poseEmotePanel?.UpdateUndoRedoButtons();
+		};
+		viewport.AddChild(_poseGizmo);
 
 		_camera = new OrbitalCamera
 		{
@@ -3275,9 +3353,11 @@ public partial class MainController : Control
 			_lastRaceCode = raceCode;
 			var facePaintDecal = _state.FacePaintId > 0 ? _catalog?.DecodeFacePaintDecal(_state.FacePaintId) : null;
 			float heightScale = _palettes?.ComputeHeightScale(_state.Clan, _state.Gender, _state.Height) ?? 1.0f;
+			_lastHeightScale = heightScale;
 
 			var parts = _modelDecoder.DecodeCharacter(_state, _equipment, _gmp);
 			var stats = _assembler.Assemble(parts, _state, skeleton, facePaintDecal, heightScale);
+			_lastSkeleton3D = stats.Skeleton3D;
 			_assembler.SetHeadVisorGlow(_state.VisorOpen, headVisorGmp);
 			_assembler.SetWeaponsVisible(!_poseController.AreWeaponsHiddenByEmote);
 
@@ -3290,12 +3370,14 @@ public partial class MainController : Control
 					? _splineDecoder?.DecodeTailIdleClip(raceCode)
 					: null;
 				_poseController.BindSkeleton(stats.Skeleton3D, skeleton, _skeletonDecoder, blinkAnim, tailIdleAnim);
+				_poseGizmo?.Bind(stats.Skeleton3D, skeleton, _poseController);
 				_poseController.BindWeaponRigs(_assembler.WeaponRigs, _splineDecoder, playTransition: playWeaponTransition);
 				_poseController.SetVisorState(_state.VisorOpen, headVisorGmp, animate: false);
 				ApplyLiveBodyProportions();
 			}
 			_poseEmotePanel.UpdateSkeleton(skeleton, raceCode);
 			_poseEmotePanel.UpdateWeaponState(_state.MainHand.Item, _state.WeaponsSheathed);
+			_poseEmotePanel.EmitEffectiveFurniture();
 			_pluginsPanel.UpdateSkeletonContext(skeleton, raceCode);
 
 			_camera.SetCharacterBounds(stats.TotalHeight, stats.FaceCenterY, autoReframe: reframeCamera);

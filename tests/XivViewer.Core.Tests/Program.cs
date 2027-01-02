@@ -1268,4 +1268,76 @@ bool jaExp = L.T("tab.export.title") == "コミュニティ書き出し";
 L.SetLanguage("pt-BR");
 Assert(ptExp && enExp && jaExp, "Community Export tab (Tab 6) localized cleanly across pt-BR, en, and ja");
 
+// 29. Pose Polish (Studio Furniture, PoseUndoHistory Ctrl+Z/Y & L<->R Mirror) + Looks Wardrobe Service
+var furnCfg = new StudioFurnitureSettings { AutoShowForStance = true, PreferredChairKind = StudioFurnitureKind.ClassicBench, PreferredBedKind = StudioFurnitureKind.EorzeanBed };
+Assert(furnCfg.ResolveEffectiveKind(true, IdleStance.SitChair, weaponsSheathed: true, hasWeapon: true) == StudioFurnitureKind.ClassicBench &&
+       furnCfg.ResolveEffectiveKind(true, IdleStance.LieDown, weaponsSheathed: true, hasWeapon: false) == StudioFurnitureKind.EorzeanBed &&
+       furnCfg.ResolveEffectiveKind(true, IdleStance.Standing, weaponsSheathed: true, hasWeapon: false) == StudioFurnitureKind.None &&
+       furnCfg.ResolveEffectiveKind(true, IdleStance.SitChair, weaponsSheathed: false, hasWeapon: true) == StudioFurnitureKind.None,
+    "StudioFurnitureSettings resolves automatic Seat/Bed props per stance and hides when standing or weapon drawn");
+
+var hist = new PoseUndoHistory(maxDepth: 20);
+var poseA = new Dictionary<string, System.Numerics.Vector3> { ["j_ude_a_l"] = new(15f, 25f, -10f) };
+var poseB = new Dictionary<string, System.Numerics.Vector3> { ["j_ude_a_l"] = new(40f, 10f, 5f), ["j_kao"] = new(5f, 20f, -8f) };
+hist.RecordBeforeChange(poseA);
+var undone = hist.Undo(poseB);
+var redone = hist.Redo(undone!);
+Assert(undone is not null && MathF.Abs(undone["j_ude_a_l"].X - 15f) < 0.01f && !undone.ContainsKey("j_kao") &&
+       redone is not null && MathF.Abs(redone["j_ude_a_l"].X - 40f) < 0.01f && redone.ContainsKey("j_kao"),
+    "PoseUndoHistory supports clean multi-step Undo (Ctrl+Z) and Redo (Ctrl+Y)");
+
+var mirroredFull = PoseUndoHistory.MirrorEntirePose(poseB);
+Assert(mirroredFull.TryGetValue("j_ude_a_r", out var mirArm) &&
+       MathF.Abs(mirArm.X - 40f) < 0.01f && MathF.Abs(mirArm.Y - (-10f)) < 0.01f && MathF.Abs(mirArm.Z - (-5f)) < 0.01f &&
+       mirroredFull.TryGetValue("j_kao", out var mirHead) && MathF.Abs(mirHead.Y - (-20f)) < 0.01f,
+    "PoseUndoHistory.MirrorEntirePose mirrors L<->R limbs and centerline yaw/roll cleanly");
+
+string tmpWardDir = Path.Combine(Path.GetTempPath(), $"XivWardrobe_{Guid.NewGuid():N}");
+try
+{
+    var sampleLook = new WardrobeLookPreset
+    {
+        Name = "Gala Miqo'te",
+        RaceSummary = CommunityExportBuilder.FormatRaceClan(cardState.Clan, cardState.Gender),
+        Character = WardrobeCharacterDto.FromState(cardState),
+        Equipment = WardrobeEquipmentDto.FromState(cardState),
+        Pose = new WardrobePoseDto
+        {
+            UseInGameIdle = true,
+            IdleStance = IdleStance.SitChair,
+            CposeIndex = 2,
+            ManualBoneEulerDeg = new Dictionary<string, float[]> { ["j_kao"] = [5f, -12f, 0f] }
+        }
+    };
+    sampleLook.Pose.Furniture.CopyFrom(furnCfg);
+    var (jsonPath, thumbPath) = WardrobeService.SaveLook(sampleLook, [0x89, 0x50, 0x4E, 0x47], tmpWardDir);
+    var listedLooks = WardrobeService.ListLooks(tmpWardDir);
+    var loadedLook = WardrobeService.LoadLook(jsonPath);
+    var dupLook = WardrobeService.DuplicateLook(jsonPath, "Gala Copy", tmpWardDir);
+    var restoredState = new CharacterState();
+    loadedLook!.Character.ApplyToState(restoredState, palettes);
+    loadedLook.Equipment.ApplyToState(restoredState, equipment);
+
+    Assert(listedLooks.Count == 1 && File.Exists(thumbPath) &&
+           dupLook is not null && WardrobeService.ListLooks(tmpWardDir).Count == 2 &&
+           restoredState.Clan == cardState.Clan && restoredState.EnableOddEyes && restoredState.VisorOpen &&
+           restoredState.Equipment[EquipmentSlot.Body].Item?.ItemId == cardState.Equipment[EquipmentSlot.Body].Item?.ItemId &&
+           restoredState.Equipment[EquipmentSlot.Body].Dye1Id == 1 &&
+           loadedLook.Pose.IdleStance == IdleStance.SitChair &&
+           loadedLook.Pose.Furniture.PreferredChairKind == StudioFurnitureKind.ClassicBench &&
+           WardrobeService.DeleteLook(dupLook.JsonPath) && WardrobeService.ListLooks(tmpWardDir).Count == 1,
+        "WardrobeService saves/lists/loads/duplicates/deletes complete Looks (Character + Glamour + Pose/Furniture + Thumbnail) cleanly");
+}
+finally
+{
+    if (Directory.Exists(tmpWardDir)) Directory.Delete(tmpWardDir, recursive: true);
+}
+
+L.SetLanguage("en");
+bool enWard = L.T("cam.wardrobe") == "Wardrobe" && L.T("anim.pose.undo") == "↶ Undo";
+L.SetLanguage("ja");
+bool jaWard = L.T("cam.wardrobe") == "ワードローブ" && L.T("anim.pose.undo") == "↶ 元に戻す";
+L.SetLanguage("pt-BR");
+Assert(enWard && jaWard, "Pose Polish & Wardrobe UI strings localized cleanly across pt-BR, en, and ja");
+
 Console.WriteLine($"\nALL {passed} CHECKS PASSED!");

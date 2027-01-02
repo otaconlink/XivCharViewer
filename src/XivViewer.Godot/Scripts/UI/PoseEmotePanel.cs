@@ -16,6 +16,9 @@ public sealed partial class PoseEmotePanel : VBoxContainer
     public event Action? EnsureWeaponDrawnRequested;
     public event Action<bool>? WeaponSheathedToggleRequested;
     public event Action<List<EmotePropSpec>>? EmotePropsRequested;
+    public event Action<StudioFurnitureKind, StudioFurnitureSettings>? FurnitureChanged;
+    public event Action<bool>? GizmoEnabledChanged;
+    public event Action<string>? SelectedBoneChanged;
 
     private GameDataService? _gameData;
     private TextureDecoder? _textureDecoder;
@@ -47,6 +50,18 @@ public sealed partial class PoseEmotePanel : VBoxContainer
     private Button _cposeCycleBtn = null!;
     private Button _cposeNextBtn = null!;
 
+    // Studio Furniture (Seat / Bed props for Sit & Lie poses)
+    private readonly StudioFurnitureSettings _furnitureSettings = new();
+    private CheckBox _furnAutoCheck = null!;
+    private OptionButton _furnKindOption = null!;
+    private HSlider _furnHeightSlider = null!;
+    private Label _furnHeightVal = null!;
+    private HSlider _furnDepthSlider = null!;
+    private Label _furnDepthVal = null!;
+    private ColorPickerButton _furnColorBtn = null!;
+    private CheckBox _furnTransparentCheck = null!;
+    private bool _suppressFurniture;
+
     private Label _summaryLabel = null!;
     private const int AllCategoriesId = 999;
     private OptionButton _groupFilter = null!;
@@ -65,6 +80,9 @@ public sealed partial class PoseEmotePanel : VBoxContainer
     private IReadOnlyList<FacialExpressionInfo> _expressions = [];
 
     // Manual Pose Editor widgets
+    private CheckBox _gizmoToggleCheck = null!;
+    private Button _undoPoseBtn = null!;
+    private Button _redoPoseBtn = null!;
     private OptionButton _boneSelector = null!;
     private CheckBox _showAllBonesCheck = null!;
     private HSlider _rotXSlider = null!;
@@ -113,6 +131,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         _poseController = poseController;
 
         _poseController.PlaybackTimeUpdated += OnPlaybackTimeUpdated;
+        _poseController.ManualPoseHistoryChanged += UpdateUndoRedoButtons;
         _emotes.EnsureLoaded();
         _expressions = _emotes.GetFacialExpressions();
         PopulateGroupDropdown();
@@ -120,6 +139,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         UpdateSummaryLabel();
         RefreshEmoteList();
         RefreshIdlePoseControls(applyPose: _useInGameIdlePose);
+        UpdateUndoRedoButtons();
     }
 
     public void UpdateWeaponState(WeaponItem? weapon, bool weaponsSheathed)
@@ -160,7 +180,10 @@ public sealed partial class PoseEmotePanel : VBoxContainer
     public override void _ExitTree()
     {
         if (_poseController is not null)
+        {
             _poseController.PlaybackTimeUpdated -= OnPlaybackTimeUpdated;
+            _poseController.ManualPoseHistoryChanged -= UpdateUndoRedoButtons;
+        }
     }
 
     public void UpdateSkeleton(XivSkeleton? skeleton, int raceCode)
@@ -317,6 +340,144 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         cposeRow.AddChild(_cposeCycleBtn);
         cposeRow.AddChild(_cposeNextBtn);
         _inGameIdleBox.AddChild(cposeRow);
+
+        // Studio Furniture sub-section (Seat / Bed props for Sit & Lie poses)
+        idleVBox.AddChild(new HSeparator());
+
+        var furnTitle = new Label { Text = L.T("anim.furn.title"), Modulate = XivTheme.TextGold };
+        furnTitle.AddThemeFontSizeOverride("font_size", 11);
+        idleVBox.AddChild(furnTitle);
+
+        _furnAutoCheck = new CheckBox
+        {
+            Text = L.T("anim.furn.auto"),
+            ButtonPressed = _furnitureSettings.AutoShowForStance,
+            ClipText = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _furnAutoCheck.AddThemeFontSizeOverride("font_size", 11);
+        _furnAutoCheck.Toggled += on =>
+        {
+            if (_suppressFurniture) return;
+            _furnitureSettings.AutoShowForStance = on;
+            EmitEffectiveFurniture();
+        };
+        idleVBox.AddChild(_furnAutoCheck);
+
+        var furnRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        furnRow.AddThemeConstantOverride("separation", 6);
+        var furnLbl = new Label { Text = L.T("anim.furn.kind"), Modulate = new Color(0.80f, 0.84f, 0.92f) };
+        furnLbl.AddThemeFontSizeOverride("font_size", 11);
+        _furnKindOption = new OptionButton
+        {
+            ClipText = true,
+            FitToLongestItem = false,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _furnKindOption.AddThemeFontSizeOverride("font_size", 11);
+        _furnKindOption.AddItem(L.T("anim.furn.none"), (int)StudioFurnitureKind.None);
+        _furnKindOption.AddItem(L.T("anim.furn.stool"), (int)StudioFurnitureKind.StudioStool);
+        _furnKindOption.AddItem(L.T("anim.furn.bench"), (int)StudioFurnitureKind.ClassicBench);
+        _furnKindOption.AddItem(L.T("anim.furn.armchair"), (int)StudioFurnitureKind.VelvetArmchair);
+        _furnKindOption.AddItem(L.T("anim.furn.cube"), (int)StudioFurnitureKind.PhotoCube);
+        _furnKindOption.AddItem(L.T("anim.furn.daybed"), (int)StudioFurnitureKind.StudioDaybed);
+        _furnKindOption.AddItem(L.T("anim.furn.bed"), (int)StudioFurnitureKind.EorzeanBed);
+        _furnKindOption.AddItem(L.T("anim.furn.cushion"), (int)StudioFurnitureKind.FloorCushion);
+        _furnKindOption.Select(1);
+        _furnKindOption.ItemSelected += idx =>
+        {
+            if (_suppressFurniture) return;
+            var chosen = (StudioFurnitureKind)(int)idx;
+            if (_furnitureSettings.AutoShowForStance)
+            {
+                if (chosen is StudioFurnitureKind.StudioDaybed or StudioFurnitureKind.EorzeanBed or StudioFurnitureKind.FloorCushion)
+                    _furnitureSettings.PreferredBedKind = chosen;
+                else if (chosen != StudioFurnitureKind.None)
+                    _furnitureSettings.PreferredChairKind = chosen;
+                else
+                {
+                    _furnitureSettings.AutoShowForStance = false;
+                    _suppressFurniture = true;
+                    _furnAutoCheck.ButtonPressed = false;
+                    _suppressFurniture = false;
+                }
+            }
+            _furnitureSettings.SelectedKind = chosen;
+            EmitEffectiveFurniture();
+        };
+        furnRow.AddChild(furnLbl);
+        furnRow.AddChild(_furnKindOption);
+        idleVBox.AddChild(furnRow);
+
+        var fhRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        fhRow.AddThemeConstantOverride("separation", 6);
+        var fhLbl = new Label { Text = L.T("anim.furn.height"), CustomMinimumSize = new Vector2(76, 0), Modulate = XivTheme.TextMuted };
+        fhLbl.AddThemeFontSizeOverride("font_size", 11);
+        _furnHeightSlider = new HSlider { MinValue = -0.25, MaxValue = 0.25, Step = 0.01, Value = 0, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ShrinkCenter };
+        _furnHeightVal = new Label { Text = "0 cm", CustomMinimumSize = new Vector2(44, 0), HorizontalAlignment = HorizontalAlignment.Right };
+        _furnHeightVal.AddThemeFontSizeOverride("font_size", 11);
+        _furnHeightSlider.ValueChanged += v =>
+        {
+            if (_suppressFurniture) return;
+            _furnitureSettings.HeightOffset = (float)v;
+            _furnHeightVal.Text = $"{v * 100.0:+0;-0;0} cm";
+            EmitEffectiveFurniture();
+        };
+        fhRow.AddChild(fhLbl); fhRow.AddChild(_furnHeightSlider); fhRow.AddChild(_furnHeightVal);
+        idleVBox.AddChild(fhRow);
+
+        var fdRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        fdRow.AddThemeConstantOverride("separation", 6);
+        var fdLbl = new Label { Text = L.T("anim.furn.depth"), CustomMinimumSize = new Vector2(76, 0), Modulate = XivTheme.TextMuted };
+        fdLbl.AddThemeFontSizeOverride("font_size", 11);
+        _furnDepthSlider = new HSlider { MinValue = -0.25, MaxValue = 0.25, Step = 0.01, Value = 0, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ShrinkCenter };
+        _furnDepthVal = new Label { Text = "0 cm", CustomMinimumSize = new Vector2(44, 0), HorizontalAlignment = HorizontalAlignment.Right };
+        _furnDepthVal.AddThemeFontSizeOverride("font_size", 11);
+        _furnDepthSlider.ValueChanged += v =>
+        {
+            if (_suppressFurniture) return;
+            _furnitureSettings.DepthOffset = (float)v;
+            _furnDepthVal.Text = $"{v * 100.0:+0;-0;0} cm";
+            EmitEffectiveFurniture();
+        };
+        fdRow.AddChild(fdLbl); fdRow.AddChild(_furnDepthSlider); fdRow.AddChild(_furnDepthVal);
+        idleVBox.AddChild(fdRow);
+
+        var fcRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        fcRow.AddThemeConstantOverride("separation", 5);
+        var fcLbl = new Label { Text = L.T("anim.furn.color"), CustomMinimumSize = new Vector2(42, 0), Modulate = XivTheme.TextMuted };
+        fcLbl.AddThemeFontSizeOverride("font_size", 11);
+        _furnColorBtn = new ColorPickerButton { EditAlpha = false, Color = new Color(0.17f, 0.22f, 0.34f, 1f), CustomMinimumSize = new Vector2(42, 22) };
+        _furnColorBtn.ColorChanged += col =>
+        {
+            if (_suppressFurniture) return;
+            _furnitureSettings.FabricColorHex = StudioLightMath.ToHexRgb(col.R, col.G, col.B);
+            EmitEffectiveFurniture();
+        };
+        fcRow.AddChild(fcLbl);
+        fcRow.AddChild(_furnColorBtn);
+        fcRow.AddChild(MakeFurnitureSwatch("#2B3856"));
+        fcRow.AddChild(MakeFurnitureSwatch("#6B2232"));
+        fcRow.AddChild(MakeFurnitureSwatch("#D8CEBC"));
+        fcRow.AddChild(MakeFurnitureSwatch("#464C58"));
+        fcRow.AddChild(MakeFurnitureSwatch("#1B1D24"));
+        idleVBox.AddChild(fcRow);
+
+        _furnTransparentCheck = new CheckBox
+        {
+            Text = L.T("anim.furn.transparent"),
+            ButtonPressed = false,
+            ClipText = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _furnTransparentCheck.AddThemeFontSizeOverride("font_size", 10);
+        _furnTransparentCheck.Toggled += on =>
+        {
+            if (_suppressFurniture) return;
+            _furnitureSettings.IncludeInTransparentPhotos = on;
+            EmitEffectiveFurniture();
+        };
+        idleVBox.AddChild(_furnTransparentCheck);
 
         AddChild(new HSeparator());
 
@@ -476,13 +637,65 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         // === SECTION 2: MANUAL POSE EDITOR ===
         AddChild(MakeHeader(L.T("anim.sec.pose")));
 
+        _gizmoToggleCheck = new CheckBox
+        {
+            Text = L.T("anim.pose.gizmo"),
+            TooltipText = L.T("anim.pose.gizmo_tip"),
+            ClipText = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
+        };
+        _gizmoToggleCheck.AddThemeFontSizeOverride("font_size", 11);
+        _gizmoToggleCheck.Toggled += on => GizmoEnabledChanged?.Invoke(on);
+        AddChild(_gizmoToggleCheck);
+
+        var undoRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        undoRow.AddThemeConstantOverride("separation", 6);
+        _undoPoseBtn = new Button
+        {
+            Text = L.T("anim.pose.undo"),
+            Disabled = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 26)
+        };
+        _undoPoseBtn.AddThemeFontSizeOverride("font_size", 11);
+        XivTheme.StylePillActionButton(_undoPoseBtn);
+        _undoPoseBtn.Pressed += () =>
+        {
+            if (_poseController?.UndoManualPose() == true)
+                SyncSlidersToSelectedBone();
+        };
+
+        _redoPoseBtn = new Button
+        {
+            Text = L.T("anim.pose.redo"),
+            Disabled = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 26)
+        };
+        _redoPoseBtn.AddThemeFontSizeOverride("font_size", 11);
+        XivTheme.StylePillActionButton(_redoPoseBtn);
+        _redoPoseBtn.Pressed += () =>
+        {
+            if (_poseController?.RedoManualPose() == true)
+                SyncSlidersToSelectedBone();
+        };
+        undoRow.AddChild(_undoPoseBtn);
+        undoRow.AddChild(_redoPoseBtn);
+        AddChild(undoRow);
+
         _boneSelector = new OptionButton
         {
             ClipText = true,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        _boneSelector.ItemSelected += _ => SyncSlidersToSelectedBone();
+        _boneSelector.ItemSelected += _ =>
+        {
+            SyncSlidersToSelectedBone();
+            var b = GetSelectedBoneName();
+            if (!string.IsNullOrEmpty(b))
+                SelectedBoneChanged?.Invoke(b);
+        };
         AddChild(_boneSelector);
 
         _showAllBonesCheck = new CheckBox
@@ -498,6 +711,44 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         (_rotYSlider, _rotYVal) = AddAxisRow("Rot. Y", new Color(0.55f, 0.92f, 0.58f));
         (_rotZSlider, _rotZVal) = AddAxisRow("Rot. Z", new Color(0.55f, 0.76f, 0.98f));
 
+        var mirrorRow = new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        mirrorRow.AddThemeConstantOverride("separation", 6);
+        var mirrorBoneBtn = new Button
+        {
+            Text = L.T("anim.pose.mirror_bone"),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 26)
+        };
+        mirrorBoneBtn.AddThemeFontSizeOverride("font_size", 11);
+        XivTheme.StylePillActionButton(mirrorBoneBtn);
+        mirrorBoneBtn.Pressed += () =>
+        {
+            var bone = GetSelectedBoneName();
+            if (bone is null || _poseController is null) return;
+            var twin = _poseController.MirrorManualBone(bone);
+            _poseStatusLabel.Text = twin is not null
+                ? L.F("plug.cp.mirrored", bone, twin)
+                : L.T("plug.cp.no_mirror");
+        };
+
+        var mirrorAllBtn = new Button
+        {
+            Text = L.T("anim.pose.mirror_all"),
+            SizeFlagsHorizontal = SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 26)
+        };
+        mirrorAllBtn.AddThemeFontSizeOverride("font_size", 11);
+        XivTheme.StylePillActionButton(mirrorAllBtn);
+        mirrorAllBtn.Pressed += () =>
+        {
+            _poseController?.MirrorEntireManualPose();
+            SyncSlidersToSelectedBone();
+            _poseStatusLabel.Text = L.T("anim.pose.mirrored_all");
+        };
+        mirrorRow.AddChild(mirrorBoneBtn);
+        mirrorRow.AddChild(mirrorAllBtn);
+        AddChild(mirrorRow);
+
         var boneBtnRow = new HBoxContainer();
         boneBtnRow.AddThemeConstantOverride("separation", 6);
         var resetBoneBtn = new Button { Text = L.T("anim.reset_bone"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -505,13 +756,13 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         {
             var bone = GetSelectedBoneName();
             if (bone is null) return;
-            _poseController?.SetManualBoneEuler(bone, Vector3.Zero);
+            _poseController?.SetManualBoneEuler(bone, Vector3.Zero, recordUndo: true);
             SyncSlidersToSelectedBone();
         };
         var resetAllPoseBtn = new Button { Text = L.T("anim.reset_all"), SizeFlagsHorizontal = SizeFlags.ExpandFill };
         resetAllPoseBtn.Pressed += () =>
         {
-            _poseController?.ResetManualPose();
+            _poseController?.ResetManualPose(recordUndo: true);
             SyncSlidersToSelectedBone();
         };
         boneBtnRow.AddChild(resetBoneBtn);
@@ -586,6 +837,8 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         var valLbl = new Label { Text = "0°", CustomMinimumSize = new Vector2(40, 0), HorizontalAlignment = HorizontalAlignment.Right };
         valLbl.AddThemeFontSizeOverride("font_size", 11);
 
+        slider.DragStarted += () => _poseController?.BeginManualPoseDrag();
+        slider.DragEnded += _ => _poseController?.CommitManualPoseDrag();
         slider.ValueChanged += _ => OnRotationSliderChanged();
         row.AddChild(lbl);
         row.AddChild(slider);
@@ -1215,6 +1468,7 @@ public sealed partial class PoseEmotePanel : VBoxContainer
         if (!_useInGameIdlePose)
         {
             _poseController.SetDefaultIdleAnimation(null, null, crossfadeSeconds: 0.25f);
+            EmitEffectiveFurniture();
             return;
         }
 
@@ -1274,5 +1528,139 @@ public sealed partial class PoseEmotePanel : VBoxContainer
             introFallbackFacial: introFallbackFace,
             introTimedFacial: introTimedFace,
             crossfadeSeconds: crossfadeSeconds);
+
+        EmitEffectiveFurniture();
+    }
+
+    public StudioFurnitureSettings FurnitureSettings => _furnitureSettings;
+
+    public StudioFurnitureKind GetEffectiveFurnitureKind()
+        => _furnitureSettings.ResolveEffectiveKind(_useInGameIdlePose, _idleStance, _weaponsSheathed, _equippedWeapon is not null);
+
+    public void EmitEffectiveFurniture()
+    {
+        var eff = GetEffectiveFurnitureKind();
+        if (_furnitureSettings.AutoShowForStance && eff != StudioFurnitureKind.None)
+        {
+            _suppressFurniture = true;
+            _furnKindOption?.Select((int)eff);
+            _suppressFurniture = false;
+        }
+        FurnitureChanged?.Invoke(eff, _furnitureSettings);
+    }
+
+    public void SelectBoneFromGizmo(string boneName)
+    {
+        for (int i = 0; i < _boneSelector.ItemCount; i++)
+        {
+            if (_boneSelector.GetItemMetadata(i).AsString() == boneName)
+            {
+                _boneSelector.Select(i);
+                SyncSlidersToSelectedBone();
+                return;
+            }
+        }
+    }
+
+    public void RefreshPoseEditorAfterExternalChange()
+    {
+        SyncSlidersToSelectedBone();
+        UpdateUndoRedoButtons();
+    }
+
+    public void UpdateUndoRedoButtons()
+    {
+        if (_undoPoseBtn is null || _redoPoseBtn is null || _poseController is null)
+            return;
+
+        _undoPoseBtn.Disabled = !_poseController.CanUndoManualPose;
+        _redoPoseBtn.Disabled = !_poseController.CanRedoManualPose;
+        _undoPoseBtn.Text = _poseController.ManualPoseUndoCount > 0
+            ? $"{L.T("anim.pose.undo")} ({_poseController.ManualPoseUndoCount})"
+            : L.T("anim.pose.undo");
+        _redoPoseBtn.Text = _poseController.ManualPoseRedoCount > 0
+            ? $"{L.T("anim.pose.redo")} ({_poseController.ManualPoseRedoCount})"
+            : L.T("anim.pose.redo");
+    }
+
+    public WardrobePoseDto ExportWardrobePoseDto()
+    {
+        string? exprClip = null;
+        if (_expressionSelector is not null && _expressionSelector.Selected >= 0 && _expressionSelector.Selected < _expressionSelector.ItemCount)
+            exprClip = _expressionSelector.GetItemMetadata(_expressionSelector.Selected).AsString();
+
+        var dto = new WardrobePoseDto
+        {
+            UseInGameIdle = _useInGameIdlePose,
+            IdleStance = _idleStance,
+            CposeIndex = _cposeIndex,
+            FacialExpressionClip = exprClip,
+            ManualBoneEulerDeg = _poseController?.ExportManualPoseDto() ?? new(StringComparer.Ordinal)
+        };
+        dto.Furniture.CopyFrom(_furnitureSettings);
+        return dto;
+    }
+
+    public void ApplyWardrobePoseDto(WardrobePoseDto dto)
+    {
+        _useInGameIdlePose = dto.UseInGameIdle;
+        _idleStance = dto.IdleStance;
+        _cposeIndex = Math.Max(0, dto.CposeIndex);
+
+        _furnitureSettings.CopyFrom(dto.Furniture);
+        _suppressFurniture = true;
+        _furnAutoCheck.ButtonPressed = _furnitureSettings.AutoShowForStance;
+        _furnKindOption.Select((int)_furnitureSettings.SelectedKind);
+        _furnHeightSlider.Value = _furnitureSettings.HeightOffset;
+        _furnHeightVal.Text = $"{_furnitureSettings.HeightOffset * 100f:+0;-0;0} cm";
+        _furnDepthSlider.Value = _furnitureSettings.DepthOffset;
+        _furnDepthVal.Text = $"{_furnitureSettings.DepthOffset * 100f:+0;-0;0} cm";
+        var (fr, fg, fb) = StudioLightMath.ParseHexRgb(_furnitureSettings.FabricColorHex);
+        _furnColorBtn.Color = new Color(fr, fg, fb, 1f);
+        _furnTransparentCheck.ButtonPressed = _furnitureSettings.IncludeInTransparentPhotos;
+        _suppressFurniture = false;
+
+        if (!string.IsNullOrEmpty(dto.FacialExpressionClip))
+        {
+            for (int i = 0; i < _expressionSelector.ItemCount; i++)
+            {
+                if (_expressionSelector.GetItemMetadata(i).AsString() == dto.FacialExpressionClip)
+                {
+                    _expressionSelector.Select(i);
+                    break;
+                }
+            }
+            ApplySelectedFacialExpression();
+        }
+
+        _poseController?.ImportManualPoseDto(dto.ManualBoneEulerDeg, recordUndo: true);
+        RefreshIdlePoseControls(applyPose: true, playIntro: false, crossfadeSeconds: 0.25f);
+        SyncSlidersToSelectedBone();
+        UpdateUndoRedoButtons();
+    }
+
+    private Button MakeFurnitureSwatch(string hex)
+    {
+        var (r, g, b) = StudioLightMath.ParseHexRgb(hex);
+        var btn = new Button { CustomMinimumSize = new Vector2(20, 20), SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        var st = new StyleBoxFlat
+        {
+            BgColor = new Color(r, g, b, 1f),
+            BorderColor = XivTheme.GoldBorderSoft,
+            BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 4, CornerRadiusTopRight = 4, CornerRadiusBottomLeft = 4, CornerRadiusBottomRight = 4
+        };
+        btn.AddThemeStyleboxOverride("normal", st);
+        btn.AddThemeStyleboxOverride("hover", st);
+        btn.AddThemeStyleboxOverride("pressed", st);
+        btn.Pressed += () =>
+        {
+            _furnitureSettings.FabricColorHex = hex;
+            _suppressFurniture = true;
+            _furnColorBtn.Color = new Color(r, g, b, 1f);
+            _suppressFurniture = false;
+            EmitEffectiveFurniture();
+        };
+        return btn;
     }
 }

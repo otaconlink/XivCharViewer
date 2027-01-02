@@ -220,6 +220,25 @@ public sealed class EquipmentCatalog
         return _itemsById.TryGetValue((slot, itemId), out var item) ? item : null;
     }
 
+    public AccessoryItem? GetAccessoryById(AccessorySlot slot, uint itemId)
+    {
+        if (itemId == 0) return null;
+        EnsureLoaded();
+        foreach (var item in _accessoriesBySlot[slot])
+            if (item.ItemId == itemId) return item;
+        return null;
+    }
+
+    public WeaponItem? GetWeaponById(uint itemId, bool offHand)
+    {
+        if (itemId == 0) return null;
+        EnsureLoaded();
+        var list = offHand ? _offHandWeapons : _mainHandWeapons;
+        foreach (var w in list)
+            if (w.ItemId == itemId) return w;
+        return null;
+    }
+
     public List<EquipmentItem> GetItemsByModel(ushort modelId, EquipmentSlot slot)
     {
         EnsureLoaded();

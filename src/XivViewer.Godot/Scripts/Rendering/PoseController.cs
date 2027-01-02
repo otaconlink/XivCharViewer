@@ -18,6 +18,7 @@ public sealed partial class PoseController : Node
     public event Action<float>? SkillVfxProgressed;
     public event Action? SkillVfxCleared;
     public event Action? AnimationStopped;
+    public event Action? ManualPoseHistoryChanged;
 
     private sealed class WeaponAnimState
     {
@@ -78,6 +79,9 @@ public sealed partial class PoseController : Node
     };
 
     private readonly Dictionary<string, Vector3> _manualEulerDeg = new(StringComparer.Ordinal);
+    private readonly PoseUndoHistory _poseUndoHistory = new(maxDepth: 50);
+    private Dictionary<string, System.Numerics.Vector3>? _pendingDragSnapshot;
+    private Vector3[]? _settledFurnitureBonePosCache;
     private Vector3 _bustScale = Vector3.One;
     private float _tailOrEarScale = 1.0f;
 
@@ -144,6 +148,7 @@ public sealed partial class PoseController : Node
     public float CurrentTime { get; private set; }
     public float Duration => _activeAnim?.Duration ?? 0f;
     public string? ActiveEmoteName => _activeAnim?.Name;
+    public bool IsPlayingCustomEmote => _activeAnim is not null;
     public bool AreWeaponsHiddenByEmote { get; private set; }
     public string? ActiveBrioPoseName => _activeBrioPose?.Name;
     public bool CustomizePlusEnabled => _customizePlusEnabled;
@@ -228,10 +233,13 @@ public sealed partial class PoseController : Node
             _frozenLookAtWorldPos = liveTarget;
     }
 
+    private void InvalidateSettledFurnitureCache() => _settledFurnitureBonePosCache = null;
+
     public void SetBodyProportions(Vector3 bustScale, float tailOrEarScale)
     {
         _bustScale = bustScale;
         _tailOrEarScale = Mathf.Clamp(tailOrEarScale, 0.5f, 1.8f);
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
     }
 
@@ -267,6 +275,7 @@ public sealed partial class PoseController : Node
         _defaultIdleSourceSkel = first is not null
             ? (_skeletonDecoder?.GetBaseSkeleton(first.SourceRaceCode) ?? _targetSkel)
             : null;
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
     }
 
@@ -324,6 +333,7 @@ public sealed partial class PoseController : Node
         _blinkAnim = blinkAnim;
         _tailIdleAnim = tailIdleAnim;
         ClearBlendSnapshot();
+        InvalidateSettledFurnitureCache();
         BuildSkeletonHierarchyCache();
         ApplyCurrentPose();
     }
@@ -348,6 +358,7 @@ public sealed partial class PoseController : Node
             PlaybackTimeUpdated?.Invoke(0f, 0f);
         }
 
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
     }
 
@@ -355,6 +366,7 @@ public sealed partial class PoseController : Node
     {
         if (_activeBrioPose is null) return;
         _activeBrioPose = null;
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
     }
 
@@ -392,6 +404,7 @@ public sealed partial class PoseController : Node
     public void SetCustomizePlusEnabled(bool enabled)
     {
         _customizePlusEnabled = enabled;
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
     }
 
@@ -407,6 +420,7 @@ public sealed partial class PoseController : Node
             }
         }
         _customizePlusEnabled = enable;
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
     }
 
@@ -420,12 +434,14 @@ public sealed partial class PoseController : Node
         else
             _customizeBones[boneName] = transform.Clone();
 
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
     }
 
     public void ResetCustomizePlus()
     {
         _customizeBones.Clear();
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
     }
 
@@ -576,6 +592,7 @@ public sealed partial class PoseController : Node
         else
             SkillVfxCleared?.Invoke();
 
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
         ApplyWeaponPoses();
         PlaybackTimeUpdated?.Invoke(CurrentTime, Duration);
@@ -640,6 +657,7 @@ public sealed partial class PoseController : Node
             wst.Time = 0f;
         }
 
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
         ApplyWeaponPoses();
         PlaybackTimeUpdated?.Invoke(0f, 0f);
@@ -654,23 +672,167 @@ public sealed partial class PoseController : Node
         PlaybackTimeUpdated?.Invoke(CurrentTime, Duration);
     }
 
+    public bool CanUndoManualPose => _poseUndoHistory.CanUndo;
+    public bool CanRedoManualPose => _poseUndoHistory.CanRedo;
+    public int ManualPoseUndoCount => _poseUndoHistory.UndoCount;
+    public int ManualPoseRedoCount => _poseUndoHistory.RedoCount;
+
     public Vector3 GetManualBoneEuler(string boneName)
         => _manualEulerDeg.TryGetValue(boneName, out var v) ? v : Vector3.Zero;
 
-    public void SetManualBoneEuler(string boneName, Vector3 eulerDeg)
+    public void BeginManualPoseDrag()
     {
+        _pendingDragSnapshot = SnapshotManualPoseForHistory();
+    }
+
+    public void CommitManualPoseDrag()
+    {
+        if (_pendingDragSnapshot is null)
+            return;
+        var before = _pendingDragSnapshot;
+        _pendingDragSnapshot = null;
+        var after = SnapshotManualPoseForHistory();
+        if (!ManualMapsEqual(before, after))
+        {
+            _poseUndoHistory.RecordBeforeChange(before);
+            ManualPoseHistoryChanged?.Invoke();
+        }
+    }
+
+    public void SetManualBoneEuler(string boneName, Vector3 eulerDeg, bool recordUndo = false)
+    {
+        if (recordUndo && _pendingDragSnapshot is null)
+            _poseUndoHistory.RecordBeforeChange(SnapshotManualPoseForHistory());
+
         if (eulerDeg.LengthSquared() < 0.0001f)
             _manualEulerDeg.Remove(boneName);
         else
             _manualEulerDeg[boneName] = eulerDeg;
 
+        InvalidateSettledFurnitureCache();
         ApplyCurrentPose();
+        if (recordUndo && _pendingDragSnapshot is null)
+            ManualPoseHistoryChanged?.Invoke();
     }
 
-    public void ResetManualPose()
+    public void ResetManualPose(bool recordUndo = true)
+    {
+        if (_manualEulerDeg.Count == 0)
+            return;
+        if (recordUndo)
+            _poseUndoHistory.RecordBeforeChange(SnapshotManualPoseForHistory());
+        _manualEulerDeg.Clear();
+        InvalidateSettledFurnitureCache();
+        ApplyCurrentPose();
+        if (recordUndo)
+            ManualPoseHistoryChanged?.Invoke();
+    }
+
+    public bool UndoManualPose()
+    {
+        var prev = _poseUndoHistory.Undo(SnapshotManualPoseForHistory());
+        if (prev is null) return false;
+        RestoreManualPoseFromHistory(prev);
+        InvalidateSettledFurnitureCache();
+        ApplyCurrentPose();
+        ManualPoseHistoryChanged?.Invoke();
+        return true;
+    }
+
+    public bool RedoManualPose()
+    {
+        var next = _poseUndoHistory.Redo(SnapshotManualPoseForHistory());
+        if (next is null) return false;
+        RestoreManualPoseFromHistory(next);
+        InvalidateSettledFurnitureCache();
+        ApplyCurrentPose();
+        ManualPoseHistoryChanged?.Invoke();
+        return true;
+    }
+
+    public string? MirrorManualBone(string sourceBone)
+    {
+        var map = SnapshotManualPoseForHistory();
+        string? twin = PoseUndoHistory.GetTwinBoneName(sourceBone);
+        if (twin is null) return null;
+
+        _poseUndoHistory.RecordBeforeChange(map);
+        PoseUndoHistory.MirrorSingleBone(map, sourceBone);
+        RestoreManualPoseFromHistory(map);
+        InvalidateSettledFurnitureCache();
+        ApplyCurrentPose();
+        ManualPoseHistoryChanged?.Invoke();
+        return twin;
+    }
+
+    public void MirrorEntireManualPose()
+    {
+        if (_manualEulerDeg.Count == 0)
+            return;
+        var before = SnapshotManualPoseForHistory();
+        _poseUndoHistory.RecordBeforeChange(before);
+        var mirrored = PoseUndoHistory.MirrorEntirePose(before);
+        RestoreManualPoseFromHistory(mirrored);
+        InvalidateSettledFurnitureCache();
+        ApplyCurrentPose();
+        ManualPoseHistoryChanged?.Invoke();
+    }
+
+    public Dictionary<string, float[]> ExportManualPoseDto()
+        => _manualEulerDeg.ToDictionary(kv => kv.Key, kv => new[] { kv.Value.X, kv.Value.Y, kv.Value.Z });
+
+    public void ImportManualPoseDto(IReadOnlyDictionary<string, float[]>? dto, bool recordUndo = true)
+    {
+        if (recordUndo)
+            _poseUndoHistory.RecordBeforeChange(SnapshotManualPoseForHistory());
+
+        _manualEulerDeg.Clear();
+        if (dto is not null)
+        {
+            foreach (var (bone, arr) in dto)
+            {
+                if (arr is { Length: >= 3 })
+                    _manualEulerDeg[bone] = new Vector3(arr[0], arr[1], arr[2]);
+            }
+        }
+        InvalidateSettledFurnitureCache();
+        ApplyCurrentPose();
+        if (recordUndo)
+            ManualPoseHistoryChanged?.Invoke();
+    }
+
+    private Dictionary<string, System.Numerics.Vector3> SnapshotManualPoseForHistory()
+    {
+        var map = new Dictionary<string, System.Numerics.Vector3>(_manualEulerDeg.Count, StringComparer.Ordinal);
+        foreach (var (k, v) in _manualEulerDeg)
+        {
+            if (v.LengthSquared() >= 0.0001f)
+                map[k] = new System.Numerics.Vector3(v.X, v.Y, v.Z);
+        }
+        return map;
+    }
+
+    private void RestoreManualPoseFromHistory(IReadOnlyDictionary<string, System.Numerics.Vector3> map)
     {
         _manualEulerDeg.Clear();
-        ApplyCurrentPose();
+        foreach (var (k, v) in map)
+        {
+            if (v.LengthSquared() >= 0.0001f)
+                _manualEulerDeg[k] = new Vector3(v.X, v.Y, v.Z);
+        }
+    }
+
+    private static bool ManualMapsEqual(
+        IReadOnlyDictionary<string, System.Numerics.Vector3> a,
+        IReadOnlyDictionary<string, System.Numerics.Vector3> b)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (var (k, va) in a)
+        {
+            if (!b.TryGetValue(k, out var vb) || System.Numerics.Vector3.DistanceSquared(va, vb) > 1e-4f)
+                return false;
+        }
+        return true;
     }
 
     public string SavePoseJson(string poseName)
@@ -697,15 +859,7 @@ public sealed partial class PoseController : Node
         var json = File.ReadAllText(filePath);
         var dto = JsonSerializer.Deserialize<Dictionary<string, float[]>>(json);
         if (dto is null) return;
-
-        _manualEulerDeg.Clear();
-        foreach (var (bone, arr) in dto)
-        {
-            if (arr is { Length: >= 3 })
-                _manualEulerDeg[bone] = new Vector3(arr[0], arr[1], arr[2]);
-        }
-
-        ApplyCurrentPose();
+        ImportManualPoseDto(dto, recordUndo: true);
     }
 
     public override void _Process(double delta)
@@ -749,6 +903,7 @@ public sealed partial class PoseController : Node
                     _sourceSkel = _skeletonDecoder?.GetBaseSkeleton(loopAnim.SourceRaceCode) ?? _targetSkel;
                     CurrentTime = 0f;
                     _facialTime = 0f;
+                    InvalidateSettledFurnitureCache();
                     loopCb?.Invoke();
 
                     if (loopVfx is not null)
@@ -777,6 +932,7 @@ public sealed partial class PoseController : Node
                         _activeAnim = null;
                         _isOneShot = false;
                         CurrentTime = 0f;
+                        InvalidateSettledFurnitureCache();
                     }
                 }
             }
@@ -1649,12 +1805,192 @@ public sealed partial class PoseController : Node
         }
     }
 
+    /// <summary>
+    /// Evaluates the settled (end-of-animation / resting loop) bone positions in character model space
+    /// (un-scaled, un-lifted) so studio chairs, beds, and floor cushions are placed immediately at their
+    /// exact final position and never move or slide while sit-down, lie-down, or /cpose transitions play.
+    /// Returns false when a static pose (Brio or Creator Rest A-Pose) is active so callers read the live skeleton.
+    /// </summary>
+    public bool TryGetSettledFurnitureBonePositions(out Vector3[]? modelSpacePositions)
+    {
+        modelSpacePositions = null;
+        if (_skel3D is null || _targetSkel is null || _topoOrder.Length == 0 || _activeBrioPose is not null)
+            return false;
+
+        DecodedAnimation? settledClip;
+        float sampleTime;
+        if (_activeAnim is not null)
+        {
+            settledClip = _nextLoopAnim ?? _activeAnim;
+            sampleTime = _nextLoopAnim is not null ? 0f : _activeAnim.Duration;
+        }
+        else if (_defaultIdleAnim is not null)
+        {
+            // Loop frame 0 matches the exact settled final pose of the sit-down / lie-down intro!
+            settledClip = _defaultIdleAnim;
+            sampleTime = 0f;
+        }
+        else if (_defaultIdleIntroAnim is not null)
+        {
+            settledClip = _defaultIdleIntroAnim;
+            sampleTime = _defaultIdleIntroAnim.Duration;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (settledClip.NumFrames <= 0)
+            return false;
+
+        int n = _targetSkel.Bones.Count;
+        if (_settledFurnitureBonePosCache is not null && _settledFurnitureBonePosCache.Length == n)
+        {
+            modelSpacePositions = _settledFurnitureBonePosCache;
+            return true;
+        }
+
+        var lPos = new Vector3[n];
+        var lRot = new Quaternion[n];
+        var lScale = new Vector3[n];
+        for (int i = 0; i < n; i++)
+        {
+            var rest = _skel3D.GetBoneRest(i);
+            lPos[i] = rest.Origin;
+            lRot[i] = rest.Basis.Orthonormalized().GetRotationQuaternion().Normalized();
+            lScale[i] = rest.Basis.Scale;
+        }
+
+        var srcSkel = _skeletonDecoder?.GetBaseSkeleton(settledClip.SourceRaceCode) ?? _targetSkel;
+        float srcHaraY = GetHaraHeight(srcSkel);
+        float dstHaraY = GetHaraHeight(_targetSkel);
+        float heightRatio = srcHaraY > 0.05f ? dstHaraY / srcHaraY : 1f;
+
+        SampleFrames(settledClip, sampleTime, loop: false, out int f0, out int f1, out float t);
+        foreach (var (boneName, track) in settledClip.Tracks)
+        {
+            int boneIdx = _targetSkel.FindBone(boneName);
+            if (boneIdx < 0)
+                continue;
+
+            if (track.HasRotation)
+            {
+                var rot = SampleRotation(track, f0, f1, t);
+                lRot[boneIdx] = settledClip.IsAdditive
+                    ? (lRot[boneIdx] * rot).Normalized()
+                    : rot;
+            }
+
+            if (track.HasPosition && AnimatedPositionBones.Contains(boneName))
+            {
+                var p0 = track.Positions[f0];
+                var p1 = track.Positions[f1];
+                var animPos = System.Numerics.Vector3.Lerp(p0, p1, t);
+
+                var dstRest = _targetSkel.Bones[boneIdx].LocalPos;
+                int srcIdx = srcSkel?.FindBone(boneName) ?? -1;
+                var srcRest = srcIdx >= 0 ? srcSkel!.Bones[srcIdx].LocalPos : dstRest;
+
+                var delta = (animPos - srcRest) * heightRatio;
+                var finalPos = dstRest + delta;
+                lPos[boneIdx] = new Vector3(finalPos.X, finalPos.Y, finalPos.Z);
+            }
+
+            if (track.HasScale && boneName != "n_hara" && boneName != "n_root" && AnimatedPositionBones.Contains(boneName))
+            {
+                var s = System.Numerics.Vector3.Lerp(track.Scales[f0], track.Scales[f1], t);
+                if (float.IsFinite(s.X) && float.IsFinite(s.Y) && float.IsFinite(s.Z))
+                {
+                    lScale[boneIdx] = new Vector3(
+                        MathF.Max(0.001f, s.X),
+                        MathF.Max(0.001f, s.Y),
+                        MathF.Max(0.001f, s.Z));
+                }
+            }
+        }
+
+        // Overlay manual bone offsets & character creator proportions (matching ApplyCurrentPose)
+        foreach (var (boneName, eulerDeg) in _manualEulerDeg)
+        {
+            int boneIdx = _targetSkel.FindBone(boneName);
+            if (boneIdx < 0) continue;
+            var offsetQuat = Quaternion.FromEuler(new Vector3(
+                Mathf.DegToRad(eulerDeg.X),
+                Mathf.DegToRad(eulerDeg.Y),
+                Mathf.DegToRad(eulerDeg.Z)));
+            lRot[boneIdx] = (lRot[boneIdx] * offsetQuat).Normalized();
+        }
+
+        if ((_bustScale - Vector3.One).LengthSquared() > 0.0001f)
+        {
+            foreach (var bn in BustBones)
+            {
+                int idx = _targetSkel.FindBone(bn);
+                if (idx >= 0)
+                    lScale[idx] = MulComp(lScale[idx], _bustScale);
+            }
+        }
+        if (Mathf.Abs(_tailOrEarScale - 1.0f) > 0.001f)
+        {
+            foreach (var bn in TailEarLengthBones)
+            {
+                int idx = _targetSkel.FindBone(bn);
+                if (idx >= 0)
+                    lPos[idx] *= _tailOrEarScale;
+            }
+        }
+
+        var mPos = new Vector3[n];
+        var mRot = new Quaternion[n];
+        var mScale = new Vector3[n];
+        for (int k = 0; k < _topoOrder.Length; k++)
+        {
+            int i = _topoOrder[k];
+            int p = _targetSkel.Bones[i].ParentIndex;
+            if (p < 0 || p >= n || p == i)
+            {
+                mPos[i] = lPos[i];
+                mRot[i] = lRot[i].Normalized();
+                mScale[i] = lScale[i];
+            }
+            else
+            {
+                mPos[i] = mPos[p] + (mRot[p] * MulComp(mScale[p], lPos[i]));
+                mRot[i] = (mRot[p] * lRot[i]).Normalized();
+                mScale[i] = MulComp(mScale[p], lScale[i]);
+            }
+        }
+
+        if (_customizePlusEnabled && _customizeBones.Count > 0)
+            ApplyCustomizePlusToModelSpace(mPos, mRot, mScale);
+
+        _settledFurnitureBonePosCache = mPos;
+        modelSpacePositions = mPos;
+        return true;
+    }
+
     private void ApplyCustomizePlusLayer()
     {
         if (_skel3D is null || _targetSkel is null || _topoOrder.Length == 0)
             return;
 
         ComputeModelSpaceFromLocal(out var mPos, out var mRot, out var mScale);
+        ApplyCustomizePlusToModelSpace(mPos, mRot, mScale);
+
+        // 3. Push exact Model-Space transforms to Skeleton3D global pose buffer so non-propagating scales never shear/distort children!
+        for (int k = 0; k < _topoOrder.Length; k++)
+        {
+            int i = _topoOrder[k];
+            var basis = new Basis(mRot[i]) * Basis.FromScale(mScale[i]);
+            _skel3D.SetBoneGlobalPose(i, new Transform3D(basis, mPos[i]));
+        }
+    }
+
+    private void ApplyCustomizePlusToModelSpace(Vector3[] mPos, Quaternion[] mRot, Vector3[] mScale)
+    {
+        if (_targetSkel is null || _topoOrder.Length == 0)
+            return;
+
         int n = _targetSkel.Bones.Count;
 
         // 1. Handle n_root specially (matches CustomizePlus ArmatureManager: scales/translates whole character around origin)
@@ -1740,14 +2076,6 @@ public sealed partial class PoseController : Node
                     mPos[d] = anchorPos + offset;
                 }
             }
-        }
-
-        // 3. Push exact Model-Space transforms to Skeleton3D global pose buffer so non-propagating scales never shear/distort children!
-        for (int k = 0; k < _topoOrder.Length; k++)
-        {
-            int i = _topoOrder[k];
-            var basis = new Basis(mRot[i]) * Basis.FromScale(mScale[i]);
-            _skel3D.SetBoneGlobalPose(i, new Transform3D(basis, mPos[i]));
         }
     }
 

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading 'v' (e.g. 0.11.0)"
+        description: "Release version without leading 'v' (e.g. 0.12.0)"
         required: true
-        default: "0.11.0"
+        default: "0.12.0"
 
 permissions:
   contents: write
@@ -122,12 +122,18 @@ jobs:
             *(Versão pronta para executar — não precisa instalar Godot nem .NET SDK.)*
 
             ### What's Changed / Novidades nesta versão
-            - **Dedicated `Export` Tab (`Exportar` — Tab 6 / Key `6`):**
-              - **Exportable Glamour Card (*Eorzea Collection* style):** Renders crisp **Landscape (`1920×1080`)** and **Portrait (`1080×1350`)** PNG cards in 3 themes (*Aether & Gold Dark*, *Parchment Light*, *Midnight Minimal*) combining a 2× supersampled character portrait (clean cutout or active studio backdrop) with automatic **minimum equip level**, **compatible Jobs** (read directly from Lumina `ClassJobCategory`), official 2D game icons, `/visor` badges, **2-channel Dyes** (color swatch + name), interactive preview modal, and 1-click **Copy List (Discord / Markdown)**.
-              - **Artist Turnaround Reference Sheet (`2560×1440` QHD PNG):** Automatically captures 4 aligned views (**Front `0°`**, **Side Profile `±90°`**, **Back `180°`**, and **Face Close-Up**) on a unified scale, restores your original camera/Look-At/filters cleanly, supports neutral *color-picking* backgrounds (*Neutral Grey, Clean Light, Clean Dark, Transparent*), optional subtle proportion guide lines, true-color toggle, and an **Official Character Color Palette strip with `#HEX` codes** (Skin, Hair, Highlights, Eyes / Odd Eyes, Lips, Facial Features, Face Paint, and active Dyes).
-              - **360° Turntable & Emote Clip Recorder (GIF89a / PNG Sequence / optional WebM & MP4):** Built-in **pure-C# GIF89a + LZW + 255-color Median-Cut encoder** (zero external dependencies!) with infinite looping and **transparent background + unified auto-crop** (zero frame-to-frame jitter). Records smooth **360° Turntables** (CW/CCW, `2s–8s`, optional animation freeze) or deterministic frame-exact **Emote / Skill clips** at `480p / 720p / 1080p / Square 720×720` (`15–30 fps`), plus lossless **PNG Sequences** and auto-detected `ffmpeg` **WebM (VP9 alpha) / MP4** export.
-            - **GPose Pro Studio Improvements:**
-              - Quick shortcut from the top-bar **Photo** menu straight to the Export tab, and `161/161` Core validation checks passing.
+            - **Pose Polish & Studio Furniture (`Animações & Poses`):**
+              - **Procedural Studio Furniture Props for Sit & Lie Poses:** 7 built-in PBR props (*Studio Stool*, *Classic Bench*, *Velvet Armchair*, *Photo Cube*, *Studio Daybed*, *Eorzean Bed*, *Floor Cushion*) that auto-show for **Sit (Chair)**, **Sit (Ground)**, and **Lie Down** stances and hide automatically during custom emotes.
+              - **End-of-Animation Settled Alignment:** Furniture height, depth, and mattress surface contact are computed from the settled final pose of the active `/cpose` (including manual bone edits & Customize+), so chairs and beds stay rock-solid at their final resting spot from frame 0 with zero clipping or sliding during sit-down / lie-down transitions.
+              - **Customization Controls:** Fine-tune height/depth offsets, choose from 6 fabric accent colors, and toggle whether furniture is included in transparent-background captures.
+            - **Pro Manual Pose Editor (3D Bone Gizmo, Undo/Redo & Mirroring):**
+              - **Interactive 3D Bone Gizmo:** Click joint markers directly on the 3D viewport and drag color-coded X/Y/Z rotation rings (automatically hidden during screenshots, thumbnails, and community exports).
+              - **50-Step Undo / Redo (`Ctrl+Z` / `Ctrl+Y`):** Full history stack across gizmo drags, sliders, resets, and JSON pose loads.
+              - **Bone & Full-Pose Mirroring:** 1-click mirror for single L/R twin bones or the entire manual pose (automatically flipping contralateral limbs and centerline yaw/roll).
+            - **Looks Wardrobe Drawer (`Armário` — Top Bar Modal):**
+              - Save complete character snapshots (Appearance + Glamour/Weapons/Facewear + Pose/Furniture + GPose Studio lighting/camera/backdrop) with auto-captured crisp studio thumbnails (`%AppData%\XivCharViewer\Wardrobe`).
+              - Visual grid modal with search, **granular Load Scope checkboxes** (*Appearance*, *Equipment*, *Pose*, *Studio*), Overwrite/Update, Duplicate, and Delete.
+            - **Validation:** `166/166` Core validation checks passing with 0 build warnings.
 
             ### Quick Start / Como usar
             1. Download `XivCharViewer-${{ steps.meta.outputs.tag }}-win-x64.zip` and extract it to any folder.
